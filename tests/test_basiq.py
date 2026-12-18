@@ -108,6 +108,7 @@ ERRORS = [
     ("10 PRINT 1 / 0\n", "line 10: division by zero"),
     ("10 QUBITS 1\n20 CNOT 0, 0\n", "line 20: CNOT needs two different qubits"),
     ("10 PRINT 1\n10 PRINT 2\n", "this line number is used twice"),
+    ("10 PRINT 1\n30 PRINT 3\n20 PRINT 2\n", "line 20: line numbers must grow from top to bottom"),
 ]
 DEVICE = "10 CONFIG QPU=IBM, KEY=\"k\", CRN=\"c\"\n"
 DEVICE_ERRORS = [

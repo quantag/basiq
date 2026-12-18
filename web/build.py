@@ -24,14 +24,17 @@ TITLES = {"coin": "Quantum coin", "interference": "Interference: H twice", "twin
           "penny": "Game: the quantum penny", "teleport": "Teleportation", "grover": "Grover's search",
           "ibm": "On IBM Quantum (CONFIG)"}
 
-SITE_HEAD = '<script src="../assets/analytics.js"></script>'
+# analytics (with its consent banner) for the page itself, not for a program shown inside a page (?embed)
+ANALYTICS = ('<script>if (!/[?&]embed(?:[=&]|$)/.test(location.search)) {var a = document.createElement("script"); '
+             'a.src = "../assets/analytics.js"; document.head.appendChild(a);}</script>')
+SITE_HEAD = ANALYTICS
 SITE_FOOT = ('<nav class="about" aria-label="About"><a href="../runtimes/basiq.html">Documentation</a>'
              '<a href="https://learn.qnative.site/bq-first.html">Tutorial</a>'
              '<a href="https://learn.qnative.site/bq-reference.html">Reference</a>'
              '<a href="https://github.com/quantag/basiq">Source</a>'
              '<a href="../index.html">QNative</a><a href="../reference/privacy.html">Privacy</a>'
              '<button type="button" data-consent-open>Cookie settings</button></nav>')
-LEARN_HEAD = '<script src="../assets/analytics.js"></script>'
+LEARN_HEAD = ANALYTICS
 LEARN_FOOT = ('<nav class="about" aria-label="About"><a href="https://docs.qnative.site/runtimes/basiq.html">Documentation</a>'
               '<a href="../bq-first.html">Tutorial</a><a href="../bq-reference.html">Reference</a>'
               '<a href="https://github.com/quantag/basiq">Source</a><a href="../index.html">QNative Learn</a>'

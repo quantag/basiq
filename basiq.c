@@ -347,6 +347,11 @@ static int tokenize(basiq *b)
                 l->num = v;
                 for (int k = 0; k < b->nlines - 1; k++)
                     if (b->lines[k].num == v) { b->nlines--; return fail(b, b->ntok, "this line number is used twice", 0); }
+                for (int k = b->nlines - 2; k >= 0; k--)          /* lines run as written: numbers must grow */
+                    if (b->lines[k].num >= 0) {
+                        if (b->lines[k].num > v) { return fail(b, b->ntok, "line numbers must grow from top to bottom", 0); }
+                        break;
+                    }
                 continue;
             }
         }
