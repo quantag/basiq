@@ -1,0 +1,12 @@
+10 REM The quantum penny game: the quantum player always wins
+20 PRINT "The coin starts HEADS. I move, you move, I move."
+30 PRINT "If it ends HEADS, I win."
+40 QUBITS 1
+50 H 0                                   ' my move
+60 INPUT "Flip the coin? (1 = yes, 0 = no)"; F
+70 IF F = 1 THEN X 0                     ' your move
+80 H 0                                   ' my move again
+90 MEASURE 0 INTO C
+100 IF C = 0 THEN PRINT "HEADS. I win again!" ELSE PRINT "TAILS. You win!"
+110 INPUT "Again? (1 = yes)"; G
+120 IF G = 1 THEN GOTO 40

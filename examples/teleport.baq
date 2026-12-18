@@ -1,0 +1,12 @@
+10 REM Teleportation: Alice's state arrives at Bob's qubit
+20 QUBITS 3
+30 RY 0, 60                  ' the state Alice sends
+40 H 1 : CNOT 1, 2           ' a pair for Alice and Bob
+50 CNOT 0, 1 : H 0           ' Alice's Bell measurement
+60 MEASURE 0 INTO M1 : MEASURE 1 INTO M2
+70 IF M2 = 1 THEN X 2        ' Bob's corrections, fed forward
+80 IF M1 = 1 THEN Z 2
+90 RY 2, -60                 ' undo the state: Bob's qubit reads 0 if it arrived
+100 MEASURE 2 INTO BOB
+110 IF BOB = 0 THEN PRINT "arrived" ELSE PRINT "lost"
+120 RUN 1000 TIMES

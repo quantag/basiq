@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BASIQ, a quantum BASIC</title>
+<meta name="description" content="BASIQ is a quantum BASIC for learning: classic BASIC with qubits, gates and measurements. Write a program in the browser, run it on the simulator or on IBM Quantum.">
+<!--SITE_HEAD-->
+<style>
+:root {
+  --bg: #101318;
+  --panel: #181c23;
+  --edge: #2c323d;
+  --ink: #e9e6df;
+  --quiet: #9aa0ab;
+  --accent: #7fd1ae;      /* the phosphor green of an old terminal */
+  --warn: #ffb36b;
+  --err: #ff8a80;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 400 16px/1.5 var(--body); padding: 24px 16px 40px; }
+main { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+h1 { font: 700 30px/1.1 var(--mono); margin: 0; letter-spacing: 0.04em; }
+h1 span { color: var(--accent); }
+.lead { margin: 0; max-width: 72ch; color: var(--quiet); }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button, select, label.file { font: 500 14px/1 var(--body); color: var(--ink); background: transparent; border: 1px solid var(--edge); border-radius: 8px; padding: 10px 14px; cursor: pointer; }
+select { padding: 9px 10px; background: var(--panel); }
+button:hover, label.file:hover { border-color: var(--quiet); }
+button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.main { background: var(--accent); color: #07120d; border-color: var(--accent); font-weight: 700; }
+button:disabled { opacity: 0.45; cursor: default; }
+label.file input { display: none; }
+.work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 820px) { .work { grid-template-columns: 1fr; } }
+.pane { background: var(--panel); border: 1px solid var(--edge); border-radius: 12px; display: flex; flex-direction: column; min-height: 420px; }
+.pane h2 { font: 600 12px/1 var(--body); letter-spacing: 0.1em; text-transform: uppercase; color: var(--quiet); margin: 0; padding: 12px 14px 0; }
+textarea { flex: 1; width: 100%; white-space: pre; overflow: auto; min-height: 380px; resize: vertical; background: transparent; color: var(--ink); border: 0; padding: 10px 14px 14px; font: 15px/1.55 var(--mono); tab-size: 4; }
+#out { flex: 1; margin: 0; padding: 10px 14px 14px; font: 15px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--accent); overflow: auto; max-height: 560px; }
+#out .err { color: var(--err); }
+#out .note { color: var(--quiet); }
+.ask { display: none; gap: 8px; padding: 0 14px 14px; }
+.ask input { flex: 1; background: var(--bg); color: var(--ink); border: 1px solid var(--edge); border-radius: 8px; padding: 8px 10px; font: 15px var(--mono); }
+.spheres { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 14px 14px; }
+.spheres svg { background: var(--bg); border-radius: 10px; }
+.small { font-size: 13px; color: var(--quiet); margin: 0; max-width: 90ch; }
+.small code { font-family: var(--mono); color: var(--ink); }
+nav.about { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
+nav.about a, nav.about button { color: var(--quiet); }
+nav.about button { padding: 0; border: 0; font-size: 13px; text-decoration: underline; }
+.only-embed { display: none; }
+a.button { font: 500 14px/1 var(--body); color: var(--quiet); border: 1px solid var(--edge); border-radius: 8px; padding: 10px 14px; text-decoration: none; }
+a.button:hover { border-color: var(--quiet); color: var(--ink); }
+/* ?embed: one program inside a page of a book (learn.qnative.site), the height sent to the page */
+html.embed body { padding: 0; background: var(--bg); }
+html.embed main { gap: 8px; padding: 10px; }
+html.embed h1, html.embed .lead, html.embed .small, html.embed nav.about, html.embed #examples, html.embed label.file,
+html.embed #save { display: none; }
+html.embed .only-embed { display: inline-block; }
+html.embed .work { grid-template-columns: 1fr; gap: 8px; }
+html.embed .pane { min-height: 0; }
+html.embed textarea { min-height: 0; resize: vertical; }
+html.embed #out { max-height: 380px; min-height: 2.5em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>BASI<span>Q</span></h1>
+  <p class="lead">A quantum BASIC for learning: <code>PRINT</code>, <code>IF</code>, <code>FOR</code> and <code>GOTO</code>, with qubits, gates and measurements. Pick an example or write your own, then run it here on the simulator. With <code>CONFIG QPU=IBM</code> and your key, <code>RUN</code> goes to IBM Quantum.</p>
+  <div class="bar">
+    <select id="examples" aria-label="Examples"></select>
+    <button class="main" id="run" type="button" title="Ctrl+Enter">Run</button>
+    <button id="stop" type="button" disabled>Stop</button>
+    <button id="compile" type="button" title="The quantum part as a QISA dynamic circuit">Compile to QISA</button>
+    <label class="file">Open .baq<input id="open" type="file" accept=".baq,.bas,.txt"></label>
+    <button id="save" type="button">Save .baq</button>
+    <button class="only-embed" id="reset" type="button" title="The program as the page wrote it">Reset</button>
+    <a class="button only-embed" id="full" href="./" target="_blank" rel="noopener">Open in the editor ↗</a>
+  </div>
+  <div class="work">
+    <section class="pane">
+      <h2>Program</h2>
+      <textarea id="src" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="BASIQ program"></textarea>
+    </section>
+    <section class="pane" aria-live="polite">
+      <h2>Output</h2>
+      <pre id="out"></pre>
+      <div class="spheres" id="spheres"></div>
+      <form class="ask" id="ask"><input id="answer" inputmode="decimal" autocomplete="off" aria-label="Your answer"><button class="main" type="submit">Enter</button></form>
+    </section>
+  </div>
+  <p class="small">The whole program is one <code>.baq</code> file. The key in <code>CONFIG ... KEY="..."</code> goes only to IBM (iam.cloud.ibm.com and quantum.cloud.ibm.com). On a computer: <code>basiq prog.baq</code> runs it, <code>basiq -c prog.baq</code> compiles it.</p>
+  <!--SITE_FOOT-->
+</main>
+<script>
+(function () {
+  'use strict';
+  var WASM = '@WASM@';
+  var EXAMPLES = @EXAMPLES@;
+  var LIBQARM = '@LIBQARM@';
+  var API_VERSION = '2026-04-15';
+  var $ = function (id) { return document.getElementById(id); };
+  var src = $('src'), out = $('out'), ask = $('ask'), answer = $('answer'), spheres = $('spheres');
+  var x, mem, busy = false, stop = false, dec = new TextDecoder(), enc = new TextEncoder();
+  // ?embed shows one program for a page of a book; #p=... carries a program (UTF-8, base64url), in both modes
+  var embed = /[?&]embed(?:[=&]|$)/.test(location.search);
+  if (embed) document.documentElement.classList.add('embed');
+  function fromHash() {
+    var m = /^#p=([A-Za-z0-9_-]*)$/.exec(location.hash);
+    if (!m) return null;
+    try {
+      var b = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
+      return dec.decode(Uint8Array.from(b, function (c) { return c.charCodeAt(0); }));
+    } catch (e) { return null; }
+  }
+
+  function print(text, cls) {
+    if (cls) { var s = document.createElement('span'); s.className = cls; s.textContent = text; out.appendChild(s); }
+    else out.appendChild(document.createTextNode(text));
+    out.scrollTop = out.scrollHeight;
+  }
+  function cstr(p) { var u = new Uint8Array(mem.buffer), e = p; while (u[e]) e++; return dec.decode(u.subarray(p, e)); }
+  function put(p, s, max) { var b = enc.encode(s).subarray(0, max - 1), u = new Uint8Array(mem.buffer); u.set(b, p); u[p + b.length] = 0; return b.length; }
+  function config(name) { put(x.bw_name(), name, 32); return cstr(x.bw_config()); }
+
+  var ready = WebAssembly.instantiate(Uint8Array.from(atob(WASM), function (c) { return c.charCodeAt(0); }), {
+    env: { basiq_write: function (p, n) { print(dec.decode(new Uint8Array(mem.buffer, p, n))); } }
+  }).then(function (r) {
+    x = r.instance.exports; mem = x.memory;
+    var seed = new Uint32Array(2); crypto.getRandomValues(seed);
+    x.bw_init(seed[0], seed[1]);
+  });
+
+  function load() {
+    var n = put(x.bw_text(), src.value, 32768);
+    if (x.bw_load(n) !== 0) { print('error: ' + cstr(x.bw_error()) + '\n', 'err'); return false; }
+    return true;
+  }
+  function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function askNumber() {
+    ask.style.display = 'flex'; answer.value = ''; answer.focus();
+    return new Promise(function (resolve) {
+      ask.onsubmit = function (e) {
+        e.preventDefault();
+        var v = answer.value.trim();
+        print(v + '\n', 'note');
+        ask.style.display = 'none';
+        resolve(Number(v.replace(',', '.')) || 0);
+      };
+    });
+  }
+  function bloch(q, v) {
+    var R = 54, cx = 70, cy = 72, k = 0.42;
+    function at(a) { return [cx + R * (a[1] - k * a[0] * 0.8), cy + R * (-a[2] + k * a[0] * 0.6)]; }
+    var p = at(v), z1 = at([0, 0, 1]), z0 = at([0, 0, -1]);
+    var svg = '<svg width="140" height="160" viewBox="0 0 140 160" role="img" aria-label="Bloch sphere of qubit ' + q + '">' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="' + R + '" fill="none" stroke="#2c323d"/>' +
+      '<ellipse cx="' + cx + '" cy="' + cy + '" rx="' + R + '" ry="' + (R * 0.3) + '" fill="none" stroke="#2c323d" stroke-dasharray="3 3"/>' +
+      '<line x1="' + z0[0] + '" y1="' + z0[1] + '" x2="' + z1[0] + '" y2="' + z1[1] + '" stroke="#2c323d"/>' +
+      '<text x="' + (z1[0] + 4) + '" y="' + (z1[1] - 4) + '" fill="#9aa0ab" font-size="11">|0⟩</text>' +
+      '<text x="' + (z0[0] + 4) + '" y="' + (z0[1] + 12) + '" fill="#9aa0ab" font-size="11">|1⟩</text>' +
+      '<line x1="' + cx + '" y1="' + cy + '" x2="' + p[0] + '" y2="' + p[1] + '" stroke="#7fd1ae" stroke-width="2.5"/>' +
+      '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="4" fill="#7fd1ae"/>' +
+      '<text x="70" y="154" text-anchor="middle" fill="#9aa0ab" font-size="12">qubit ' + q + '</text></svg>';
+    var d = document.createElement('div'); d.innerHTML = svg; spheres.appendChild(d.firstChild);
+  }
+
+  /* ---------- IBM Quantum, with the settings of the program's CONFIG ---------- */
+  var KINDS = ['', 'x', 'y', 'z', 'h', 's', 'sdg', 't', 'tdg', 'sx', 'rx', 'ry', 'rz', 'cx', 'cz', 'swap', 'ccx', 'measure', 'reset'];
+  function gates() {
+    var n = x.bw_ngates(), p = x.bw_gates(), dv = new DataView(mem.buffer), rows = [];
+    for (var i = 0; i < n; i++) {
+      var o = p + 16 * i, kind = dv.getUint8(o), q0 = dv.getUint8(o + 1), q1 = dv.getUint8(o + 2);
+      var cond = dv.getUint32(o + 4, true), angle = dv.getFloat64(o + 8, true), name = KINDS[kind], row;
+      if (kind >= 10 && kind <= 12) row = [name, q0, angle];
+      else if (kind === 17 || (kind >= 13 && kind <= 15)) row = [name, q0, q1];
+      else row = [name, q0];
+      if (cond) row.push({ if: [cond & 255, ((cond >>> 24) & 127) + 1, (cond >>> 8) & 255] });
+      rows.push(row);
+    }
+    return rows;
+  }
+  function regionOf(crn) { var f = String(crn).split(':'); return f.length > 5 && f[5] ? f[5] : 'us-east'; }
+  function base(crn) { var r = regionOf(crn); return r === 'us-east' ? 'https://quantum.cloud.ibm.com/api/v1' : 'https://' + r + '.quantum.cloud.ibm.com/api/v1'; }
+  var token = null;
+  function iam(key) {
+    if (token && token.key === key && token.until > Date.now()) return Promise.resolve(token.value);
+    return fetch('https://iam.cloud.ibm.com/identity/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
+      body: 'grant_type=' + encodeURIComponent('urn:ibm:params:oauth:grant-type:apikey') + '&apikey=' + encodeURIComponent(key)
+    }).catch(function (e) { throw new Error('the browser could not reach iam.cloud.ibm.com (' + e.message + ')'); })
+      .then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error('IBM Cloud refused the KEY: ' + (j.errorMessage || r.status));
+          token = { key: key, value: j.access_token, until: Date.now() + 1000 * ((j.expires_in || 3600) - 120) };
+          return token.value;
+        });
+      });
+  }
+  function api(key, crn, method, path, body) {
+    return iam(key).then(function (t) {
+      var h = { 'Authorization': 'Bearer ' + t, 'Service-CRN': crn, 'IBM-API-Version': API_VERSION, 'Accept': 'application/json' };
+      if (body) h['Content-Type'] = 'application/json';
+      return fetch(base(crn) + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined })
+        .catch(function (e) { throw new Error('the browser could not reach IBM Quantum (' + e.message + ')'); })
+        .then(function (r) {
+          return r.text().then(function (s) {
+            var j = null; try { j = JSON.parse(s); } catch (e) {}
+            if (!r.ok) throw new Error('IBM Quantum answered ' + r.status + ': ' + ((j && (j.errors && j.errors[0] && j.errors[0].message || j.message)) || s.slice(0, 200)));
+            return j;
+          });
+        });
+    });
+  }
+  var lib = null;
+  function library() {
+    if (!lib) lib = import(new URL(LIBQARM, document.baseURI).href).then(function (m) {
+      return m.Library.load().then(function (q) { q.onMessage(function () {}); return { q: q, Library: m.Library }; });
+    });
+    return lib;
+  }
+  function device() {
+    var key = config('KEY'), crn = config('CRN'), dev = config('DEVICE') || 'ibm_fez', shots = x.bw_shots(), L, id;
+    if (!key || !crn) return Promise.reject(new Error('CONFIG needs your IBM Quantum API key and instance: CONFIG QPU=IBM, KEY="...", CRN="crn:v1:..."'));
+    var rows = gates(), qubits = x.bw_qubits(), clbits = x.bw_clbits();
+    print('Sending ' + rows.length + ' gates on ' + qubits + ' qubits to IBM Quantum…\n', 'note');
+    return library().then(function (l) {
+      L = l;
+      return Promise.all([api(key, crn, 'GET', '/backends/' + dev + '/configuration'), api(key, crn, 'GET', '/backends/' + dev + '/properties')]);
+    }).then(function (r) {
+      var job = L.q.ibmJob(qubits, rows, { shots: shots, device: dev, configuration: r[0], properties: r[1], clbits: clbits });
+      return api(key, crn, 'POST', '/jobs', job.body);
+    }).then(function (j) {
+      id = j && j.id;
+      if (!id) throw new Error('IBM Quantum returned no job number');
+      var t0 = Date.now(), said = 0;
+      function poll() {
+        if (stop) throw new Error('stopped; job ' + id + ' stays on IBM Quantum');
+        return api(key, crn, 'GET', '/jobs/' + id).then(function (s) {
+          var st = (s.state && s.state.status) || s.status || '';
+          if (/^completed$/i.test(st)) return;
+          if (/^(failed|cancelled)$/i.test(st)) throw new Error('job ' + id + ': ' + st + ((s.state && s.state.reason) ? ': ' + s.state.reason : ''));
+          if (Date.now() - said > 20000) { said = Date.now(); print('job ' + id + ': ' + (st || 'waiting').toLowerCase() + ', ' + Math.round((Date.now() - t0) / 1000) + ' s\n', 'note'); }
+          return wait(4000).then(poll);
+        });
+      }
+      return poll();
+    }).then(function () { return api(key, crn, 'GET', '/jobs/' + id + '/results'); })
+      .then(function (res) {
+        var shotsBack = L.Library.ibmShots(res), n = Math.min(shotsBack.length, 100000);
+        var regs = new BigUint64Array(mem.buffer, x.bw_regs(), n);
+        for (var i = 0; i < n; i++) regs[i] = shotsBack[i];
+        put(x.bw_label(), 'IBM Quantum (' + dev + ', job ' + id + ')', 400);
+        x.bw_results(n);
+      });
+  }
+
+  /* ---------- running ---------- */
+  function setBusy(on) { busy = on; $('run').disabled = on; $('compile').disabled = on; $('stop').disabled = !on; }
+  async function run() {
+    if (busy) return;
+    await ready;
+    out.textContent = ''; spheres.textContent = ''; stop = false;
+    if (!embed) try { localStorage.setItem('basiq-program', src.value); } catch (e) {}
+    if (!load()) return;
+    setBusy(true);
+    try {
+      for (;;) {
+        if (stop) { print('\nstopped\n', 'note'); break; }
+        var rc = x.bw_run();
+        if (rc === 0) break;
+        if (rc === 4) { await tick(); continue; }
+        if (rc === 2) { var q = x.bw_show_qubit(); if (q >= 0) bloch(q, Array.from(new Float64Array(mem.buffer, x.bw_show_bloch(), 3))); continue; }
+        if (rc === 1) { x.bw_input(await askNumber()); continue; }
+        if (rc === 3) {
+          try { await device(); }
+          catch (e) { put(x.bw_message(), e.message, 600); x.bw_fail(); }
+          continue;
+        }
+        print('error: ' + cstr(x.bw_error()) + '\n', 'err');
+        break;
+      }
+    } finally { ask.style.display = 'none'; setBusy(false); }
+  }
+  async function compile() {
+    await ready;
+    out.textContent = ''; spheres.textContent = '';
+    if (!load()) return;
+    if (x.bw_compile() !== 0) { print('error: ' + cstr(x.bw_error()) + '\n', 'err'); return; }
+    var rows = gates();
+    print('QDCIRC (QISA 1.3): ' + x.bw_qubits() + ' qubits, ' + x.bw_clbits() + ' classical bits, ' + rows.length + ' gates, ' + x.bw_shots() + ' shots\n\n');
+    rows.forEach(function (r, i) {
+      var t = String(i).padStart(3) + '  ' + r[0].toUpperCase().padEnd(8), opt = r.length && typeof r[r.length - 1] === 'object' ? r.pop() : null;
+      if (r[0] === 'measure') t += r[1] + ' -> bit ' + r[2] + ' (' + cstr(x.bw_clbit_name(r[2])) + ')';
+      else if (/^r[xyz]$/.test(r[0])) t += r[1] + ', ' + (r[2] * 180 / Math.PI).toFixed(4).replace(/\.?0+$/, '') + '°';
+      else t += r.slice(1).join(', ');
+      if (opt) {
+        var lo = opt.if[0], n = opt.if[1], v = opt.if[2], c = [];
+        for (var k = 0; k < n; k++) c.push(cstr(x.bw_clbit_name(lo + k)) + ' = ' + ((v >> k) & 1));
+        t += '   IF ' + c.join(' AND ');
+      }
+      print(t + '\n');
+    });
+    print('\nOn a computer, basiq -c prog.baq writes it as a C program for qarm-cc.\n', 'note');
+  }
+
+  Object.keys(EXAMPLES).forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = k; $('examples').appendChild(o); });
+  var saved = null; try { saved = localStorage.getItem('basiq-program'); } catch (e) {}
+  var given = fromHash();
+  src.value = given !== null ? given : saved || EXAMPLES[Object.keys(EXAMPLES)[0]];
+  if (embed) {
+    src.rows = Math.min(Math.max(src.value.split('\n').length, 2), 24);
+    $('reset').addEventListener('click', function () { src.value = given || ''; out.textContent = ''; spheres.textContent = ''; });
+    $('full').addEventListener('click', function () {
+      var u = enc.encode(src.value), b = '';
+      for (var i = 0; i < u.length; i++) b += String.fromCharCode(u[i]);
+      this.href = './#p=' + btoa(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    });
+    if (window.parent !== window) {
+      var tell = function () { window.parent.postMessage({ basiqHeight: document.documentElement.scrollHeight }, '*'); };
+      new ResizeObserver(tell).observe(document.body);
+      tell();
+    }
+  }
+  $('examples').addEventListener('change', function () { src.value = EXAMPLES[this.value]; out.textContent = ''; spheres.textContent = ''; });
+  $('run').addEventListener('click', run);
+  $('stop').addEventListener('click', function () { stop = true; });
+  $('compile').addEventListener('click', compile);
+  src.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); }
+    if (e.key === 'Tab') { e.preventDefault(); var s = src.selectionStart; src.setRangeText('    ', s, src.selectionEnd, 'end'); }
+  });
+  $('open').addEventListener('change', function () {
+    var f = this.files[0]; if (!f) return;
+    f.text().then(function (t) { src.value = t; });
+  });
+  $('save').addEventListener('click', function () {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([src.value], { type: 'text/plain' }));
+    a.download = 'program.baq'; a.click(); URL.revokeObjectURL(a.href);
+  });
+  window.BASIQ = { run: run, compile: compile, ready: ready };
+})();
+</script>
+</body>
+</html>

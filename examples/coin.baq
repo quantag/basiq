@@ -1,0 +1,6 @@
+10 REM A quantum coin: superposition, then a measurement
+20 QUBITS 1
+30 H 0
+40 MEASURE 0 INTO C
+50 IF C = 0 THEN PRINT "Heads" ELSE PRINT "Tails"
+60 RUN 100 TIMES
