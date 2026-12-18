@@ -27,7 +27,7 @@ TITLES = {"coin": "Quantum coin", "interference": "Interference: H twice", "twin
 # analytics (with its consent banner) for the page itself, not for a program shown inside a page (?embed)
 ANALYTICS = ('<script>if (!/[?&]embed(?:[=&]|$)/.test(location.search)) {var a = document.createElement("script"); '
              'a.src = "../assets/analytics.js"; document.head.appendChild(a);}</script>')
-SITE_HEAD = ANALYTICS
+SITE_HEAD = '<script src="../assets/analytics.js"></script>'      # the docs site's editor is never embedded
 SITE_FOOT = ('<nav class="about" aria-label="About"><a href="../runtimes/basiq.html">Documentation</a>'
              '<a href="https://learn.qnative.site/bq-first.html">Tutorial</a>'
              '<a href="https://learn.qnative.site/bq-reference.html">Reference</a>'
