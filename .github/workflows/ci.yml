@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Quantag IT Solutions GmbH
+# tests/test_basiq.py: the interpreter, the compiler with include/qarm.h, the IBM Quantum client against a stand-in
+# of IBM's API, and the web page's wasm in Node.js.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: Tools (libcurl for the IBM client, clang and lld for the wasm)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libcurl4-openssl-dev clang lld
+      - name: make
+        run: make CFLAGS="-std=c11 -O2 -Wall -Wextra -Werror"
+      - name: test_basiq
+        run: python3 tests/test_basiq.py

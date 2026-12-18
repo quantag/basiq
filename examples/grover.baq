@@ -1,0 +1,10 @@
+10 REM Grover's search on two qubits: find the hidden card 11 in one look
+20 QUBITS 2
+30 H 0 : H 1                 ' all four cards at once
+40 CZ 0, 1                   ' the oracle marks card 11
+50 H 0 : H 1 : X 0 : X 1     ' the diffusion
+60 CZ 0, 1
+70 X 0 : X 1 : H 0 : H 1
+80 MEASURE 0 INTO A : MEASURE 1 INTO B
+90 PRINT "Card: "; B; A
+100 RUN 100 TIMES

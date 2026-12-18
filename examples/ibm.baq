@@ -1,0 +1,8 @@
+10 CONFIG QPU=IBM, KEY="your IBM Quantum API key", CRN="crn:v1:bluemix:public:quantum-computing:us-east:a/...::"
+20 QUBITS 2
+30 H 0
+40 CNOT 0, 1
+50 MEASURE 0 INTO A
+60 MEASURE 1 INTO B
+70 PRINT "Alice: "; A; "  Bob: "; B
+80 RUN 1000 TIMES

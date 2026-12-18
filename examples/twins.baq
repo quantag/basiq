@@ -1,0 +1,9 @@
+10 REM An entangled pair: Alice and Bob always read the same
+20 QUBITS 2
+30 H 0
+40 CNOT 0, 1
+50 MEASURE 0 INTO A
+60 MEASURE 1 INTO B
+70 PRINT "Alice: "; A; "  Bob: "; B
+80 IF A = B THEN PRINT "Twins!"
+90 RUN 1000 TIMES

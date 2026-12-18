@@ -1,0 +1,9 @@
+10 REM Toss the coin twice with H: it always lands heads
+20 QUBITS 1
+30 H 0
+40 SHOW 0          ' on the sphere: the equator
+50 H 0
+60 SHOW 0          ' back at the north pole
+70 MEASURE 0 INTO C
+80 PRINT C
+90 RUN 100 TIMES
