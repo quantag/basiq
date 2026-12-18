@@ -1,0 +1,8 @@
+BASIQ, a quantum BASIC
+Copyright 2026 Quantag IT Solutions GmbH
+
+This product is licensed under the Apache License, Version 2.0 (LICENSE).
+
+include/ holds headers of QNative's QISA (quantag/qnative, Apache-2.0). web/qarm/ holds libqarm.js and wasi.js
+(Apache-2.0) and libqarm.wasm, a binary of the QNative release under its own license (free to use), which compiles
+circuits for a device of IBM Quantum.
