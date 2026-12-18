@@ -1,0 +1,380 @@
+<!-- learn: bq-reference -->
+# BASIQ reference
+
+> Every statement, operator and function of BASIQ, with its syntax, what it does and an example you can run. For a first introduction, start with the tutorial at [Your first program](tutorial/01-first-program.md).
+
+Contents: [A program](#a-program) · [Numbers, texts and variables](#numbers-texts-and-variables) · [Expressions](#expressions) · [Functions](#functions) · [Classic statements](#classic-statements) · [Quantum statements](#quantum-statements) · [RUN](#run) · [CONFIG](#config) · [Rules of a device](#rules-of-a-device) · [Compiling to QISA](#compiling-to-qisa) · [Errors](#errors) · [Limits](#limits)
+
+In the syntax lines, words in capitals are written as shown, *italic* words stand for something you choose, and parts in [brackets] may be left out.
+
+## A program
+
+A BASIQ program is a text, kept as one file with the extension `.baq`. Each line holds one or more statements.
+
+- **Line numbers** are optional. A line may start with a whole number, which names it for `GOTO` and in error messages. Numbered lines must grow from top to bottom, and a number may be used once. Lines run in the order they are written.
+- **Several statements on one line** are separated by a colon `:`.
+- **Remarks:** `REM` as a statement, or an apostrophe `'`, starts a remark that runs to the end of the line.
+- **Case:** keywords and variable names may be written in any case. `print`, `Print` and `PRINT` are the same.
+- A program ends after its last line, at `END`, or after `RUN` and the lines that follow it.
+
+```baq
+10 REM Lines, colons and remarks
+PRINT "no number needed"
+20 PRINT "one" : PRINT "two"      ' two statements on one line
+30 print "any case"
+```
+
+## Numbers, texts and variables
+
+**Numbers** are written as `42`, `-3.5`, `.25` or `1.5E3` (1500). BASIQ computes with double-precision floating point and prints up to 6 significant digits: `2/3` prints as 0.666667, and very large or small numbers in the E form, like 1.234E-06.
+
+**Texts** are written in double quotes, `"Hello"`, and appear only in `PRINT` and in the question of `INPUT`. A text cannot contain a double quote and must end on the same line.
+
+**Variables** hold numbers. A name starts with a letter, is made of letters and digits, and has at most 15 characters: `A`, `M1`, `SCORE`. A variable that was never set is 0. Names of gates are allowed as variables too: `X = 1` sets a variable, `X 0` is the gate. Keywords such as `PRINT` or `RND` cannot be names.
+
+## Expressions
+
+An expression computes a number. From the strongest binding to the weakest:
+
+| Operators | Meaning | Example | Value |
+|---|---|---|---|
+| `( )` | brackets | `(1 + 2) * 3` | 9 |
+| `^` | power, right to left | `2 ^ 3 ^ 2` | 512 |
+| `-` (in front) | negative | `-2 ^ 2` | -4 |
+| `* / MOD` | multiply, divide, remainder (left to right) | `17 MOD 5` | 2 |
+| `+ -` | add, subtract | `5 - -2` | 7 |
+| `= <> < > <= >=` | compare: 1 if true, 0 if false | `3 > 2` | 1 |
+| `NOT` | 1 for 0, 0 for anything else | `NOT 1 = 2` | 1 |
+| `AND` | 1 if both are not 0 | `1 < 2 AND 3 < 4` | 1 |
+| `OR` | 1 if either is not 0 | `0 OR 7` | 1 |
+
+`a MOD b` has the sign of b: `-3 MOD 2` is 1, `3 MOD -2` is -1. Division by 0 stops the program with an error.
+
+```baq
+10 PRINT 1 + 2 * 3; " "; (1 + 2) * 3; " "; 2 ^ 10; " "; 17 MOD 5
+20 PRINT 3 > 2; " "; 3 = 2; " "; NOT 0; " "; 1 = 1 AND 2 = 3
+```
+
+## Functions
+
+| Function | Value | Example |
+|---|---|---|
+| `RND` | a random number from 0 to 1 (less than 1) | `RND` → 0.342275 |
+| `RND(n)` | for n of 2 or more, a whole number from 1 to n | `RND(6)` → 4 |
+| `INT(x)` | the largest whole number not above x | `INT(3.7)` → 3, `INT(-3.7)` → -4 |
+| `ABS(x)` | x without its sign | `ABS(-2)` → 2 |
+| `SQR(x)` | the square root; x must not be negative | `SQR(16)` → 4 |
+| `SIN(a)`, `COS(a)` | sine and cosine of an angle in degrees | `SIN(30)` → 0.5 |
+| `PI` | 3.14159... | `PI` |
+
+RND uses the simulator's random numbers, which a program run with `basiq --seed n` repeats exactly.
+
+## Classic statements
+
+### LET
+
+`[LET] variable = expression`
+
+Computes the expression and stores the result in the variable. The word LET may be left out.
+
+```baq
+10 LET A = 5
+20 B = A * 2
+30 B = B + 1
+40 PRINT A; " "; B
+```
+
+### PRINT
+
+`PRINT [item [; | , item] ... [; | ,]]`
+
+Prints texts and values of expressions. Between items, `;` joins them directly and `,` moves to the next column (columns are 10 characters wide). A `;` or `,` at the end keeps the next PRINT on the same line. PRINT alone ends the line.
+
+```baq
+10 PRINT "Sum: "; 2 + 3
+20 PRINT "A", "B", "C"
+30 PRINT "same ";
+40 PRINT "line"
+50 PRINT
+60 PRINT "after an empty line"
+```
+
+### INPUT
+
+`INPUT ["question";] variable`
+
+Shows the question with a question mark, waits for a number and stores it in the variable. In the browser a field appears under the output. Inside a program with `RUN`, INPUT asks in the first shot only and every other shot uses the same answer. A program with INPUT cannot be compiled (`basiq -c`), because the compiled circuit needs every value in advance.
+
+```baq
+10 INPUT "How many qubits"; N
+20 PRINT "A register of "; N; " qubits has "; 2 ^ N; " basis states"
+```
+
+### IF ... THEN ... ELSE
+
+`IF condition THEN statements [ELSE statements]`<br>`IF condition THEN line`
+
+When the condition is not 0, runs the statements after THEN; otherwise those after ELSE, if any. Statements are separated by `:` and all belong to the IF. Everything is written on one line. `THEN 100` is short for `THEN GOTO 100`.
+
+```baq
+10 N = 7
+20 IF N MOD 2 = 0 THEN PRINT "even" ELSE PRINT "odd" : PRINT "(really odd)"
+30 IF N > 5 AND N < 10 THEN PRINT "between 5 and 10"
+40 IF N = 7 THEN 60
+50 PRINT "skipped"
+60 PRINT "done"
+```
+
+### FOR ... NEXT
+
+`FOR variable = start TO end [STEP step]` ... `NEXT [variable]`
+
+Runs the lines between FOR and NEXT for each value of the variable from start to end, growing by step (1 if left out; may be negative). If start is already past end, the lines do not run at all. Loops may be nested 16 deep.
+
+```baq
+10 FOR I = 1 TO 3
+20 FOR J = 10 TO 30 STEP 10
+30 PRINT I * J;
+40 PRINT " ";
+50 NEXT J
+60 PRINT
+70 NEXT I
+```
+
+### GOTO
+
+`GOTO line`
+
+Continues the program at the line with that number. A GOTO to a missing line stops the program with an error when it is reached.
+
+```baq
+10 N = 1
+20 PRINT N;
+30 N = N * 3
+40 IF N < 1000 THEN GOTO 20
+```
+
+### END
+
+`END`
+
+Stops the program. Lines after it run only if a GOTO jumps there.
+
+### REM and '
+
+`REM any text` · `statement ' any text`
+
+A remark for people; the program ignores it.
+
+## Quantum statements
+
+Qubits are numbered from 0. Wherever a qubit number or an angle is expected, any expression may stand, such as `Q + 1` or `T / 2`. Angles are in degrees.
+
+### QUBITS
+
+`QUBITS n`
+
+Makes a new register of n qubits, numbered 0 to n-1, all in the state 0. It must come before the first gate. The simulator takes 1 to 12 qubits, a device up to 64. QUBITS again starts a new register.
+
+### H
+
+`H q`
+
+The Hadamard gate: 0 becomes an equal superposition of 0 and 1, and so does 1 (with the opposite phase). H twice is nothing at all.
+
+```baq
+10 QUBITS 1
+20 H 0
+30 SHOW 0
+```
+
+### X, Y, Z
+
+`X q` · `Y q` · `Z q`
+
+Half-turns of the Bloch sphere about the x, y and z axes. X flips 0 and 1 (the NOT gate). Z flips the phase of 1 and leaves the probabilities alone. Y flips 0 and 1 and also changes the phase.
+
+```baq
+10 QUBITS 3
+20 X 0 : Y 1 : H 2 : Z 2
+30 SHOW 0 : SHOW 1 : SHOW 2
+```
+
+### S, T
+
+`S q` · `T q`
+
+Phase gates: a quarter turn (90 degrees) and an eighth of a turn (45 degrees) about the z axis. S twice is Z; T twice is S.
+
+### RX, RY, RZ
+
+`RX q, angle` · `RY q, angle` · `RZ q, angle`
+
+Turn qubit q about the x, y or z axis by the angle in degrees. From 0, RX and RY by an angle θ give 1 with probability sin²(θ/2). RZ changes only the phase.
+
+```baq
+10 QUBITS 1
+20 RY 0, 60
+30 MEASURE 0 INTO C
+40 PRINT C
+50 RUN 1000 TIMES
+```
+
+### CNOT, CX
+
+`CNOT control, target` · `CX control, target`
+
+Controlled NOT: flips the target where the control is 1. With the control in superposition it entangles the two qubits. The two qubits must be different.
+
+```baq
+10 QUBITS 2
+20 H 0
+30 CNOT 0, 1
+40 SHOW
+```
+
+### CZ
+
+`CZ a, b`
+
+Controlled Z: flips the phase where both qubits are 1. It is symmetric in a and b. `H b : CZ a, b : H b` is the same as `CNOT a, b`.
+
+### SWAP
+
+`SWAP a, b`
+
+Exchanges the states of two different qubits.
+
+### MEASURE
+
+`MEASURE q INTO variable`
+
+Measures qubit q: the variable becomes 0 or 1, with the probabilities of the qubit's state, and the qubit is left in the state that was measured. Measuring it again without a gate in between gives the same value.
+
+```baq
+10 QUBITS 1
+20 H 0
+30 MEASURE 0 INTO A
+40 MEASURE 0 INTO B
+50 IF A = B THEN PRINT "same" ELSE PRINT "different"
+60 RUN 1000 TIMES
+```
+
+### RESET
+
+`RESET q`
+
+Puts qubit q back into 0, whatever its state was. If q was entangled, the other qubits are left as if q had been measured.
+
+### SHOW
+
+`SHOW q` · `SHOW`
+
+`SHOW q` shows qubit q on the Bloch sphere: in the browser as a drawing, everywhere as a line of text with P(1), the probability of measuring 1, and the arrow's coordinates x, y, z. An arrow shorter than 1 means the qubit is entangled with others. `SHOW` alone shows the probability of every basis state of the register as bars; in a label such as `01` the rightmost digit is qubit 0. SHOW does not disturb the qubits. Real quantum computers cannot do this; on a device SHOW is left out. Inside a program with RUN, SHOW draws in the first shot only.
+
+```baq
+10 QUBITS 2
+20 X 0
+30 SHOW
+40 SHOW 0
+```
+
+## RUN
+
+`RUN [n [TIMES]] [ON IBM | ON SIM | ON "device"]`
+
+Runs all lines before RUN n times, each time (each **shot**) from the start with a new register and every variable 0. It then prints a table: how often each different output of a shot came, the most frequent first. A shot that printed several lines appears as one entry with the lines joined by " / "; a shot that printed nothing appears as "(nothing printed)". After the table, the lines after RUN run once, with the variables as the last shot left them.
+
+- RUN stands alone on its line and may come once in a program.
+- Without n, RUN makes 1000 shots, or as many as `CONFIG SHOTS=n` says.
+- `ON IBM` sends this RUN to IBM Quantum, `ON "ibm_marrakesh"` to that device; `ON SIM` keeps it on the simulator.
+- INPUT asks in the first shot only; SHOW draws in the first shot only.
+
+Without RUN a program runs once, like any BASIC program.
+
+```baq
+10 QUBITS 1
+20 H 0
+30 MEASURE 0 INTO C
+40 PRINT "C = "; C
+50 IF C = 1 THEN PRINT "one"
+60 RUN 100 TIMES
+70 PRINT "finished"
+```
+
+## CONFIG
+
+`CONFIG [(]name=value, ...[)]`
+
+Settings for RUN, usually on the first line. Values are names, numbers or texts in quotes.
+
+| Setting | Meaning |
+|---|---|
+| `QPU` | `IBM` for IBM Quantum, `SIM` or `SIMULATOR` for the simulator (the default) |
+| `KEY` | your IBM Cloud API key |
+| `CRN` | the CRN of your IBM Quantum instance; it also names the region |
+| `DEVICE` | the device, such as `"ibm_marrakesh"`; `"ibm_fez"` if left out |
+| `SHOTS` | shots for a RUN without a number |
+
+```basic
+10 CONFIG (QPU=IBM, KEY="...", CRN="crn:v1:bluemix:public:quantum-computing:us-east:a/...::", SHOTS=4000)
+```
+
+The key goes only to IBM. See [On a real quantum computer](tutorial/11-ibm-quantum.md).
+
+## Rules of a device
+
+On IBM Quantum the lines before RUN become one dynamic circuit: the gates, the measurements in the middle and the gates chosen by IF on a measurement run on the chip, and what the program prints is computed afterwards for each shot from the measured bits. So that this is possible, BASIQ checks three rules before anything is sent, and names the line that breaks one:
+
+1. **A gate depends on measurements only through IF:** `IF A = 1 THEN X 2`, `IF A <> 0 THEN Z 1`, or `IF A = 1 AND B = 0 THEN ...` on variables measured one after the other. The THEN part then holds gates only; ELSE with gates is allowed for a condition on one variable.
+2. **An IF on measurements chooses gates or prints, not both, and does not jump.** PRINT and calculations with measured values are free.
+3. **Qubit numbers, angles, FOR and GOTO do not depend on measurements,** and MEASURE does not stand inside an IF on a measurement.
+
+Something must be measured before RUN. Everything else of BASIC works on a device as on the simulator, INPUT and FOR loops of gates included. Programs that break a rule still run on the simulator.
+
+## Compiling to QISA
+
+The **Compile to QISA** button of the [editor](https://learn.qnative.site/basiq/), and `basiq -c prog.baq -o prog.c` on a computer, translate the lines before RUN into one QISA dynamic circuit (QDCIRC), the instruction set of QNative. Each statement becomes instructions:
+
+| BASIQ | QISA |
+|---|---|
+| `X Y Z H S T` | QARM_G_X, QARM_G_Y, QARM_G_Z, QARM_G_H, QARM_G_S, QARM_G_T (kinds 1 to 7) |
+| `RX RY RZ` | QARM_G_RX, QARM_G_RY, QARM_G_RZ, the angle in radians |
+| `CNOT`/`CX`, `CZ`, `SWAP` | QARM_G_CX, QARM_G_CZ, QARM_G_SWAP |
+| `MEASURE q INTO A` | QARM_G_MEASURE into the next classical bit, named A |
+| `RESET` | QARM_G_RESET |
+| `IF A = 1 THEN X 2` | QARM_G_X with the condition QARM_IF(bit of A, 1, 1) |
+
+Loops are unrolled and expressions computed, so the circuit has numbers only. The compiled C program runs the circuit and counts what the measured variables read. Programs with INPUT cannot be compiled.
+
+## Errors
+
+An error stops the program and names its line: the line number if the line has one, otherwise its position in the file. The most common:
+
+| Message | Cause |
+|---|---|
+| unknown statement: PRNT | a misspelled statement |
+| a text in quotes has no closing " | a missing quote |
+| PRINT: put ; or , between the parts | two items in PRINT without a separator |
+| there is no line 99 | GOTO to a missing line |
+| this line number is used twice | two lines with one number |
+| line numbers must grow from top to bottom | a smaller number below a larger one |
+| NEXT without FOR | a NEXT with no FOR open |
+| division by zero | dividing by 0 |
+| SQR of a negative number | SQR(x) with x below 0 |
+| a name is longer than 15 letters | a long variable name |
+| QUBITS n is needed before the first gate | a gate before QUBITS |
+| qubits are numbered 0 to 1 | a qubit number outside the register |
+| the simulator takes 1 to 12 qubits | QUBITS with too many qubits |
+| CNOT needs two different qubits | the same qubit twice in a two-qubit gate |
+| only one RUN in a program | a second RUN |
+| CONFIG: QPU is IBM or SIM | an unknown QPU |
+| on a device, ... | a rule of a device is broken, see [above](#rules-of-a-device) |
+
+## Limits
+
+- Up to 1000 lines and 32 KB of text.
+- Up to 128 variables, 16 nested FOR loops and 32 INPUTs in a program with RUN.
+- The simulator takes up to 12 qubits; a device up to 64 qubits, 64 measurements and 2048 gates.
+- RUN counts up to 64 different outputs.
+- Variables are numbers; there are no text variables, arrays (DIM) or subroutines (GOSUB).

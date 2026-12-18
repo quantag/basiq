@@ -27,6 +27,9 @@ a simulator or on a quantum computer of IBM Quantum. A program is one text file 
   programmed and never met a qubit.
 - **Look something up:** [the language reference](https://learn.qnative.site/bq-reference.html), every statement
   with its syntax and examples.
+- **Here, in this repository:** [docs/](docs/README.md): [the tutorial](docs/tutorial/00-what-is-basiq.md),
+  [the reference](docs/reference.md) and [the technical description](docs/technical.md) (how the core, the
+  compiler and the IBM Quantum client work). They are the source of the learn pages.
 
 ## Build and run
 
@@ -74,6 +77,8 @@ binary of the [QNative release](https://github.com/quantag/qnative-releases/rele
 | `examples/` | Coin, interference, entangled twins, the quantum penny game, teleportation, Grover's search, the IBM line |
 | `web/` | The browser editor: `basiq_web.c` (the core as wasm), `page.html`, `build.py`; `qarm/` is QNative's libqarm for the run on IBM |
 | `include/` | QNative's QISA headers, for the compiled C programs |
+| `docs/` | The tutorial, the reference and the technical description, in Markdown |
+| `tools/learn_pages.py` | Makes the pages of learn.qnative.site from `docs/` |
 | `tests/test_basiq.py` | The tests (`make test`) |
 
 ## License
