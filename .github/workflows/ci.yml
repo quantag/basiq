@@ -19,6 +19,8 @@ jobs:
           node-version: "22"
       - name: Tools (libcurl for the IBM client, clang and lld for the wasm)
         run: sudo apt-get update -q && sudo apt-get install -y -q libcurl4-openssl-dev clang lld
+      - name: Python-Markdown (the learn pages of docs/)
+        run: pip install markdown
       - name: make
         run: make CFLAGS="-std=c11 -O2 -Wall -Wextra -Werror"
       - name: test_basiq

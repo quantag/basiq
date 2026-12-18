@@ -16,8 +16,12 @@
      compilation for the device checked and simulated by Qiskit, is a test of QNative.)
   6. The web page: basiq.wasm built by clang (no C library) runs in Node.js: teleportation, an INPUT, a SHOW, a
      device run answered with registers; page.html's marks are filled by web/build.py. Skipped without clang/node.
+  7. The documentation: every program in a baq block of docs/ runs (INPUT answered 1, 2, 3, ...; the chapter's
+     PRNT program fails as the chapter says), and tools/learn_pages.py makes the learn pages. The pages are skipped
+     without Python-Markdown.
 
     python3 tests/test_basiq.py"""
+import glob
 import json
 import os
 import re
@@ -340,6 +344,39 @@ def web(d):
           "registers; the page for learn.qnative.site")
 
 
+def docs(exe, d):
+    """Every program in a baq block of docs/ runs (the two that show an error, as that error), and the learn pages
+    are made from docs/."""
+    progs, ibm_lines = 0, 0
+    for f in sorted(glob.glob(os.path.join(B, "docs", "**", "*.md"), recursive=True)):
+        for m in re.finditer(r"```baq\n(.*?)```", open(f, encoding="utf-8").read(), re.S):
+            text = m.group(1)
+            if re.search(r"QPU\s*=\s*IBM", text, re.I):
+                ibm_lines += 1
+                continue
+            progs += 1
+            p = os.path.join(d, "doc.baq")
+            open(p, "w", encoding="utf-8").write(text)
+            r = subprocess.run([exe, "--seed", "1", p], input="".join(f"{k}\n" for k in range(1, 101)),
+                               capture_output=True, text=True, timeout=30)
+            if "PRNT" in text:
+                assert r.returncode and "unknown statement: PRNT" in r.stderr, (f, r.stderr)
+            else:
+                assert r.returncode == 0, f"{os.path.relpath(f, B)}:\n{text}\n{r.stderr}"
+    try:
+        import markdown  # noqa: F401
+    except ImportError:
+        print(f"7) the documentation: {progs} programs of docs/ run; learn pages skipped (pip install markdown)")
+        return
+    out = os.path.join(d, "learn-pages")
+    os.mkdir(out)
+    sh([sys.executable, os.path.join(B, "tools", "learn_pages.py"), out])
+    pages = os.listdir(out)
+    quizzes = sum(open(os.path.join(out, n), encoding="utf-8").read().count('class="quiz"') for n in pages)
+    print(f"7) the documentation: {progs} programs of docs/ run ({ibm_lines} for IBM Quantum not sent), "
+          f"{len(pages)} learn pages made with {quizzes} questions")
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         exe = os.path.join(d, "basiq")
@@ -351,6 +388,7 @@ def main():
         compiler(exe, d)
         ibm(d)
         web(d)
+        docs(exe, d)
     print("PASS")
 
 

@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Quantag IT Solutions GmbH
  *
- * BASIQ: a small quantum BASIC for learning (docs/site/runtimes/basiq.md). Classic BASIC (LET, PRINT, INPUT, IF,
+ * BASIQ: a small quantum BASIC for learning (docs/reference.md, docs/technical.md). Classic BASIC (LET, PRINT, INPUT, IF,
  * FOR, GOTO) with qubits, gates and measurements. A program is one .baq file.
  *
  * This is the language's core: the parser, the interpreter, a state-vector simulator, and the translation of a
- * program's quantum part into a QISA dynamic circuit (QDCIRC, docs/qarm_isa.md 5.9). It uses no C library and
+ * program's quantum part into a QISA dynamic circuit (QDCIRC, QNative's docs/qarm_isa.md 5.9). It uses no C library and
  * allocates nothing: the host gives it one block of basiq_size() bytes. The same core runs in a browser
- * (WebAssembly, bindings/basiq/web), on a Flipper Zero and on a computer (bindings/basiq/basiq_main.c).
+ * (WebAssembly, web/basiq_web.c) and on a computer (basiq_main.c).
  *
  * The host loads a program and calls basiq_run until it returns BASIQ_DONE or BASIQ_ERROR. On the way the core
  * stops for what only the host can do:
