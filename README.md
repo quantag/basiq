@@ -74,7 +74,7 @@ binary of the [QNative release](https://github.com/quantag/qnative-releases/rele
 | `basiq.c`, `basiq.h` | The core: parser, interpreter, state-vector simulator (12 qubits), the rules of a device, the compiler to QDCIRC. No C library, so it runs wherever C runs, WebAssembly included |
 | `basiq_main.c` | The `basiq` program |
 | `basiq_ibm.c`, `basiq_ibm.h` | The IBM Quantum client (libcurl) |
-| `examples/` | Coin, interference, entangled twins, the quantum penny game, teleportation, Grover's search, the IBM line |
+| `examples/` | Coin, interference, entangled twins, the quantum penny game, teleportation, Grover's search (by hand, and with PHASE and a BLOCK), the IBM line |
 | `web/` | The browser editor: `basiq_web.c` (the core as wasm), `page.html`, `build.py`; `qarm/` is QNative's libqarm for the run on IBM |
 | `include/` | QNative's QISA headers, for the compiled C programs |
 | `docs/` | The tutorial, the reference and the technical description, in Markdown |

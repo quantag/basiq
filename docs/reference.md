@@ -170,6 +170,8 @@ A remark for people; the program ignores it.
 
 Qubits are numbered from 0. Wherever a qubit number or an angle is expected, any expression may stand, such as `Q + 1` or `T / 2`. Angles are in degrees.
 
+The one-qubit statements (`H`, `X`, `Y`, `Z`, `S`, `T`, `RX`, `RY`, `RZ`, `MEASURE`, `RESET`, `PHASE`) also take a range of qubits, `first TO last`: `H 0 TO 2` is `H 0 : H 1 : H 2`.
+
 ### QUBITS
 
 `QUBITS n`
@@ -247,9 +249,11 @@ Exchanges the states of two different qubits.
 
 ### MEASURE
 
-`MEASURE q INTO variable`
+`MEASURE q INTO variable` · `MEASURE first TO last INTO variable`
 
 Measures qubit q: the variable becomes 0 or 1, with the probabilities of the qubit's state, and the qubit is left in the state that was measured. Measuring it again without a gate in between gives the same value.
+
+With a range, every qubit is measured and the variable gets the number they spell: qubit `first` is the lowest bit. After `X 0 : X 2`, `MEASURE 0 TO 2 INTO N` gives N = 5 (binary 101).
 
 ```baq
 10 QUBITS 1
@@ -262,7 +266,7 @@ Measures qubit q: the variable becomes 0 or 1, with the probabilities of the qub
 
 ### RESET
 
-`RESET q`
+`RESET q` · `RESET first TO last`
 
 Puts qubit q back into 0, whatever its state was. If q was entangled, the other qubits are left as if q had been measured.
 
@@ -278,6 +282,42 @@ Puts qubit q back into 0, whatever its state was. If q was entangled, the other 
 30 SHOW
 40 SHOW 0
 ```
+
+### PHASE
+
+`PHASE q WHERE condition` · `PHASE first TO last WHERE condition`
+
+The qubits from first to last hold a number X (qubit `first` is the lowest bit). PHASE flips the phase of every state whose X makes the condition true, and leaves the others alone: the oracle of a quantum algorithm. In the condition, X stands for that number; any expression may stand there, such as `X = 5`, `X MOD 3 = 1` or `X * X MOD 15 = 4`. Like Z, PHASE changes no probability by itself; H gates around it make the difference visible.
+
+```baq
+10 QUBITS 3
+20 H 0 TO 2
+30 PHASE 0 TO 2 WHERE X = 6
+40 SHOW
+```
+
+`PHASE 0 TO 2 WHERE X = 0` between H gates is Grover's diffusion. `PHASE q WHERE X = 1` on one qubit is Z. This is QISA's PHASE gate; BASIQ works out the condition for every X before the gates run. On a device PHASE becomes ordinary gates (see [Compiling to QISA](#compiling-to-qisa)). It takes up to 12 qubits, and the condition must not use a measured variable on a device.
+
+### BLOCK and CALL
+
+`BLOCK NAME` ... `END BLOCK` · `CALL NAME` · `CALL NAME n TIMES`
+
+A block gives a name to a group of lines. The lines between BLOCK and END BLOCK do not run where they stand; `CALL NAME` runs them and goes on after the CALL, and `CALL NAME n TIMES` runs them n times (0 to 10000). BLOCK NAME and END BLOCK stand alone on their lines, and a block cannot stand inside another. A block may CALL other blocks. Blocks may hold any statements, but they are meant for gates: a step of an algorithm that repeats.
+
+```baq
+10 QUBITS 3
+20 H 0 TO 2
+30 BLOCK GROVER
+40   PHASE 0 TO 2 WHERE X = 5                         ' the oracle marks 5
+50   H 0 TO 2 : PHASE 0 TO 2 WHERE X = 0 : H 0 TO 2   ' the diffusion
+60 END BLOCK
+70 CALL GROVER 2 TIMES
+80 MEASURE 0 TO 2 INTO N
+90 PRINT "Found: "; N
+100 RUN 1000 TIMES
+```
+
+On a device, a CALL writes the block's gates into the circuit as many times as it runs. CALL cannot stand inside an IF on a measurement.
 
 ## RUN
 
@@ -328,7 +368,7 @@ On IBM Quantum the lines before RUN become one dynamic circuit: the gates, the m
 
 1. **A gate depends on measurements only through IF:** `IF A = 1 THEN X 2`, `IF A <> 0 THEN Z 1`, or `IF A = 1 AND B = 0 THEN ...` on variables measured one after the other. The THEN part then holds gates only; ELSE with gates is allowed for a condition on one variable.
 2. **An IF on measurements chooses gates or prints, not both, and does not jump.** PRINT and calculations with measured values are free.
-3. **Qubit numbers, angles, FOR and GOTO do not depend on measurements,** and MEASURE does not stand inside an IF on a measurement.
+3. **Qubit numbers, angles, FOR, GOTO, CALL and the condition of PHASE do not depend on measurements,** and MEASURE does not stand inside an IF on a measurement.
 
 Something must be measured before RUN. Everything else of BASIC works on a device as on the simulator, INPUT and FOR loops of gates included. Programs that break a rule still run on the simulator.
 
@@ -342,10 +382,14 @@ The **Compile to QISA** button of the [editor](https://learn.qnative.site/basiq/
 | `RX RY RZ` | QARM_G_RX, QARM_G_RY, QARM_G_RZ, the angle in radians |
 | `CNOT`/`CX`, `CZ`, `SWAP` | QARM_G_CX, QARM_G_CZ, QARM_G_SWAP |
 | `MEASURE q INTO A` | QARM_G_MEASURE into the next classical bit, named A |
+| `MEASURE 0 TO 2 INTO N` | three QARM_G_MEASURE into bits named N.0, N.1, N.2 |
+| `H 0 TO 2` | one gate per qubit |
+| `PHASE 0 TO 2 WHERE X = 5` | the phase as QARM_G_CX and QARM_G_RZ: one RZ on the parity of each group of the qubits, with CX before and after (the exact Walsh decomposition of the phase, up to a global phase) |
+| `CALL NAME n TIMES` | the block's gates, n times |
 | `RESET` | QARM_G_RESET |
 | `IF A = 1 THEN X 2` | QARM_G_X with the condition QARM_IF(bit of A, 1, 1) |
 
-Loops are unrolled and expressions computed, so the circuit has numbers only. The compiled C program runs the circuit and counts what the measured variables read. Programs with INPUT cannot be compiled.
+Loops and blocks are unrolled and expressions computed, so the circuit has numbers only. The compiled C program runs the circuit and counts what the measured variables read. Programs with INPUT cannot be compiled.
 
 ## Errors
 
@@ -375,6 +419,7 @@ An error stops the program and names its line: the line number if the line has o
 
 - Up to 1000 lines and 32 KB of text.
 - Up to 128 variables, 16 nested FOR loops and 32 INPUTs in a program with RUN.
+- Up to 16 blocks, 16 CALLs inside each other; PHASE on up to 12 qubits.
 - The simulator takes up to 12 qubits; a device up to 64 qubits, 64 measurements and 2048 gates.
 - RUN counts up to 64 different outputs.
-- Variables are numbers; there are no text variables, arrays (DIM) or subroutines (GOSUB).
+- Variables are numbers; there are no text variables, arrays (DIM) or GOSUB; BLOCK and CALL take the place of subroutines.

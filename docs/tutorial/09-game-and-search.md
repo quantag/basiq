@@ -48,6 +48,29 @@ All 100 shots find card 11. How it works:
 
 For N cards, Grover's search needs about √N looks instead of N. For a million cards that is about 800 instead of up to a million. The ace sits in the oracle; to hide another card, put X gates around the CZ. For card 01 (B = 0, A = 1): `40 X 1 : CZ 0, 1 : X 1`.
 
+## More cards: PHASE and blocks
+
+With more qubits, oracles of CZ and X gates grow long. BASIQ has two statements that keep the program short. `PHASE 0 TO 2 WHERE X = 5` is an oracle in one line: the three qubits hold a number X from 0 to 7, and PHASE flips the phase of the states where the condition is true. `BLOCK` gives a name to lines that repeat, and `CALL` runs them. Here is Grover's search for 5 among eight numbers:
+
+```baq
+10 QUBITS 3
+20 H 0 TO 2
+30 BLOCK GROVER
+40   PHASE 0 TO 2 WHERE X = 5                         ' the oracle marks 5
+50   H 0 TO 2 : PHASE 0 TO 2 WHERE X = 0 : H 0 TO 2   ' the diffusion
+60 END BLOCK
+70 CALL GROVER 2 TIMES
+80 MEASURE 0 TO 2 INTO N
+90 PRINT "Found: "; N
+100 RUN 1000 TIMES
+```
+
+About 945 shots in 1000 find 5. `H 0 TO 2` is H on qubits 0, 1 and 2, and `MEASURE 0 TO 2 INTO N` reads all three as one number. The diffusion is the same trick as before: H gates around a phase flip of 0.
+
+One round of oracle and diffusion turns the state a little towards the marked number. With N numbers the best is about π/4 · √N rounds: one for 4, two for 8, three for 16. More rounds turn past the answer, and the chance falls again. Try `CALL GROVER 3 TIMES`.
+
+The condition can be any calculation. `PHASE 0 TO 3 WHERE X * X MOD 15 = 4` marks the four numbers from 0 to 15 whose square leaves 4 when divided by 15. With four qubits and one round, the search finds all four of them, about equally often. On IBM Quantum PHASE becomes ordinary gates, CX and RZ, so the same program runs on a real chip.
+
 ## Your turn
 
 Change the oracle so that the search finds card 10, then run it.
@@ -103,5 +126,15 @@ Card 10 means B = 1 and A = 0, so qubit 0 is the one that must be 1 for CZ: flip
 <details><summary>Answer</summary>
 
 **3.** After three cards that were not the ace, the fourth must be it: three looks. Grover's search needs one.
+
+</details>
+
+<!-- quiz bq9-4 number 2 0 -->
+
+**Question.** Grover's search among 8 numbers with one marked. How many rounds of oracle and diffusion give the best chance?
+
+<details><summary>Answer</summary>
+
+**2.** About π/4 · √8 ≈ 2.2 rounds, so two. Three rounds turn past the answer.
 
 </details>
