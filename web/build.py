@@ -19,9 +19,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.dirname(HERE)
 QARM = os.path.join(HERE, "qarm")                   # libqarm.js, wasi.js and libqarm.wasm of the QNative release
-EXAMPLES = ["coin", "interference", "twins", "penny", "teleport", "grover", "ibm"]
+EXAMPLES = ["coin", "interference", "twins", "penny", "teleport", "grover", "grover3", "ibm"]
 TITLES = {"coin": "Quantum coin", "interference": "Interference: H twice", "twins": "Entangled twins",
-          "penny": "Game: the quantum penny", "teleport": "Teleportation", "grover": "Grover's search",
+          "penny": "Game: the quantum penny", "teleport": "Teleportation", "grover": "Grover's search", "grover3": "Grover with PHASE and a BLOCK",
           "ibm": "On IBM Quantum (CONFIG)"}
 
 # analytics (with its consent banner) for the page itself, not for a program shown inside a page (?embed)

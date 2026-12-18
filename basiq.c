@@ -37,6 +37,8 @@
 #define MAX_CLBITS 64
 #define MAX_DEVICE_QUBITS 64
 #define MAX_CONFIG 10
+#define MAX_BLOCKS 16
+#define MAX_CALLS 16
 #define MAX_KINDS 64            /* distinct outputs counted by RUN */
 #define POOL 6144               /* their text */
 #define SHOT_TEXT 400
@@ -52,12 +54,14 @@ enum { T_EOL = 1, T_END, T_NUM, T_STR, T_WORD, T_OP };
 enum {
     K_NONE, K_QUBITS, K_H, K_X, K_Y, K_Z, K_S, K_T, K_RX, K_RY, K_RZ, K_CNOT, K_CX, K_CZ, K_SWAP, K_MEASURE, K_INTO,
     K_RESET, K_SHOW, K_RUN, K_TIMES, K_ON, K_CONFIG, K_LET, K_PRINT, K_INPUT, K_IF, K_THEN, K_ELSE, K_FOR, K_TO,
-    K_STEP, K_NEXT, K_GOTO, K_END, K_AND, K_OR, K_NOT, K_MOD, K_RND, K_INT, K_ABS, K_SQR, K_PI, K_SIN, K_COS, K_COUNT
+    K_STEP, K_NEXT, K_GOTO, K_END, K_AND, K_OR, K_NOT, K_MOD, K_RND, K_INT, K_ABS, K_SQR, K_PI, K_SIN, K_COS,
+    K_PHASE, K_WHERE, K_BLOCK, K_CALL, K_COUNT
 };
 static const char *const KW[K_COUNT] = {
     "", "QUBITS", "H", "X", "Y", "Z", "S", "T", "RX", "RY", "RZ", "CNOT", "CX", "CZ", "SWAP", "MEASURE", "INTO",
     "RESET", "SHOW", "RUN", "TIMES", "ON", "CONFIG", "LET", "PRINT", "INPUT", "IF", "THEN", "ELSE", "FOR", "TO",
-    "STEP", "NEXT", "GOTO", "END", "AND", "OR", "NOT", "MOD", "RND", "INT", "ABS", "SQR", "PI", "SIN", "COS"
+    "STEP", "NEXT", "GOTO", "END", "AND", "OR", "NOT", "MOD", "RND", "INT", "ABS", "SQR", "PI", "SIN", "COS",
+    "PHASE", "WHERE", "BLOCK", "CALL"
 };
 /* one-letter gates may also be variables: X = 1 assigns, X 0 is a gate */
 #define NAMEABLE(k) ((k) >= K_H && (k) <= K_T)
@@ -85,6 +89,8 @@ typedef struct {
 } var;
 
 typedef struct { int var, body; double limit, step; } forent;
+typedef struct { char name[16]; int body, end; } blockent;    /* body: its first token; end: the END of END BLOCK */
+typedef struct { int ret, block, left; } callent;
 typedef struct { int pc, nth; double v; } inputent;
 typedef struct { uint32_t off; uint16_t len; uint32_t count; } kind;
 
@@ -105,6 +111,10 @@ struct basiq {
     int nvars;
     forent fors[MAX_FOR];
     int nfor;
+    blockent blocks[MAX_BLOCKS];
+    int nblocks;
+    callent calls[MAX_CALLS];
+    int ncalls;
     inputent inputs[MAX_INPUTS];
     int ninputs, input_nth;
     int pc, mode, wait, pending_var, pending_input, started, col;
@@ -483,6 +493,32 @@ int basiq_load(basiq *b, const char *text, int len)
     if (tokenize(b)) return BASIQ_ERROR;
     b->run_tok = b->run_line = -1;
     b->shots = 0;
+    b->nblocks = 0;
+    for (int i = 0, open = -1; i <= b->ntok; i++) {                   /* BLOCK NAME ... END BLOCK */
+        if (i == b->ntok) {
+            if (open >= 0) return fail(b, open, "BLOCK without END BLOCK", 0);
+            break;
+        }
+        if (!is_statement_start(b, i)) continue;
+        if (ISKW(i, K_BLOCK)) {
+            if (open >= 0) return fail(b, i, "a BLOCK cannot stand inside another", 0);
+            if (TK(i + 1).type != T_WORD || TK(i + 1).kw) return fail(b, i, "BLOCK needs a name: BLOCK GROVER", 0);
+            if (!(TK(i + 2).type == T_EOL || TK(i + 2).type == T_END)) return fail(b, i, "BLOCK NAME stands alone on its line", 0);
+            if (b->nblocks >= MAX_BLOCKS) return fail(b, i, "too many blocks", 0);
+            blockent *k = &b->blocks[b->nblocks];
+            zero(k, sizeof *k);
+            for (int c = 0; c < TK(i + 1).len && c < 15; c++) k->name[c] = up(b->src[TK(i + 1).pos + c]);
+            for (int j = 0; j < b->nblocks; j++)
+                if (streq_ci(b->blocks[j].name, k->name)) return fail(b, i, "two blocks have the same name", 0);
+            k->body = i + 2;
+            open = i;
+        }
+        if (ISKW(i, K_END) && ISKW(i + 1, K_BLOCK)) {
+            if (open < 0) return fail(b, i, "END BLOCK without BLOCK", 0);
+            b->blocks[b->nblocks++].end = i;
+            open = -1;
+        }
+    }
     for (int i = 0; i < b->ntok; i++) {
         if (!is_statement_start(b, i)) continue;
         if (ISKW(i, K_CONFIG) && parse_config(b, i)) return BASIQ_ERROR;
@@ -862,11 +898,33 @@ static int add_gate(basiq *b, int at, int kind, int q0, int q1, double a)
     return 0;
 }
 
+/* a gate on the simulator, or written into the circuit, or nothing in the replay */
+static int apply(basiq *b, int at, int kind, int q0, int q1, double a)
+{
+    if (recording(b)) return add_gate(b, at, kind, q0, q1, a);
+    if (b->mode == M_REPLAY) return 0;
+    sv_gate(b, kind, q0, q1, a);
+    return 0;
+}
+/* q, or q TO last: the qubits a one-qubit statement acts on */
+static int qubit_range(basiq *b, int *i, int *first, int *last)
+{
+    if (qubit_arg(b, i, first)) return -1;
+    *last = *first;
+    if (!ISKW(*i, K_TO)) return 0;
+    int at = ++*i;
+    if (qubit_arg(b, i, last)) return -1;
+    if (*last < *first) return fail(b, at, "a range of qubits goes up: 0 TO 2", 0);
+    return 0;
+}
+
 static int do_gate(basiq *b, int kw)
 {
-    int at = b->pc, kind = gate_kind(kw), i = b->pc + 1, q0, q1 = 0;
+    int at = b->pc, kind = gate_kind(kw), i = b->pc + 1, q0, q1 = 0, last;
     double a = 0;
-    if (qubit_arg(b, &i, &q0)) return -1;
+    if (qubit_range(b, &i, &q0, &last)) return -1;
+    int two = kind == BQ_CX || kind == BQ_CZ || kind == BQ_SWAP;
+    if (two && last != q0) return fail(b, at, KW[kw], " takes two qubits, not a range");
     if (kind == BQ_RX || kind == BQ_RY || kind == BQ_RZ) {
         if (!ISOP(i, ',')) return fail(b, i, KW[kw], " needs a qubit and an angle in degrees: RY 0, 90");
         i++;
@@ -875,7 +933,7 @@ static int do_gate(basiq *b, int kw)
         if (expr(b, &i, &a)) return -1;
         if (b->taint && recording(b)) return fail(b, ai, "on a device, an angle cannot come from a measurement", 0);
         a = a * PI_ / 180;
-    } else if (kind == BQ_CX || kind == BQ_CZ || kind == BQ_SWAP) {
+    } else if (two) {
         if (!ISOP(i, ',')) return fail(b, i, KW[kw], " needs two qubits: CNOT 0, 1");
         i++;
         if (qubit_arg(b, &i, &q1)) return -1;
@@ -883,10 +941,139 @@ static int do_gate(basiq *b, int kw)
     }
     if (!ENDST(i)) return fail(b, i, "something is left after the gate", 0);
     b->pc = i;
-    if (recording(b)) return add_gate(b, at, kind, q0, q1, a);
-    if (b->mode == M_REPLAY) return 0;
-    sv_gate(b, kind, q0, q1, a);
+    for (int q = q0; q <= last; q++) if (apply(b, at, kind, q, q1, a)) return -1;
     return 0;
+}
+
+/* PHASE first [TO last] WHERE condition: the sign of every state whose qubits first..last hold a number X for
+ * which the condition is true turns (|x> -> -|x>), QISA's PHASE gate. The condition is evaluated here for every X.
+ * The simulator turns the signs; a device gets the same diagonal as gates: RZ on parities with CX ladders (its
+ * exact Walsh decomposition, up to a global phase). */
+static int popc(uint32_t x) { int n = 0; while (x) { n += (int)(x & 1); x >>= 1; } return n; }
+static int phase_gates(basiq *b, int at, const uint32_t *set, int lo, int n, int emit)
+{
+    uint32_t N = 1u << n;
+    int gates = 0;
+    for (uint32_t S = 1; S < N; S++) {
+        double w = 0;
+        for (uint32_t x = 0; x < N; x++)
+            if (set[x >> 5] >> (x & 31) & 1) w += (popc(x & S) & 1) ? -1 : 1;
+        if (w > -1e-9 && w < 1e-9) continue;
+        w *= PI_ / N;                                               /* the factor e^(i w Z_S) */
+        int top = 31;
+        while (!(S >> top & 1)) top--;
+        gates += 2 * (popc(S) - 1) + 1;
+        if (!emit) continue;
+        for (int q = 0; q < top; q++) if (S >> q & 1 && add_gate(b, at, BQ_CX, lo + q, lo + top, 0)) return -1;
+        if (add_gate(b, at, BQ_RZ, lo + top, 0, -2 * w)) return -1;
+        for (int q = top - 1; q >= 0; q--) if (S >> q & 1 && add_gate(b, at, BQ_CX, lo + q, lo + top, 0)) return -1;
+    }
+    return gates;
+}
+static var *var_named(basiq *b, const char *name)
+{
+    for (int k = 0; k < b->nvars; k++) if (streq_ci(b->vars[k].name, name)) return &b->vars[k];
+    if (b->nvars >= MAX_VARS) return 0;
+    var *v = &b->vars[b->nvars++];
+    zero(v, sizeof *v);
+    copy(v->name, name, (uint32_t)slen(name) + 1);
+    v->clbit = -1;
+    return v;
+}
+#define PHASE_MAX 12
+static int do_phase(basiq *b)
+{
+    int at = b->pc, i = b->pc + 1, lo, hi;
+    if (qubit_range(b, &i, &lo, &hi)) return -1;
+    int n = hi - lo + 1;
+    if (n > PHASE_MAX) return fail(b, at, "PHASE takes up to 12 qubits", 0);
+    if (!ISKW(i, K_WHERE)) return fail(b, i, "PHASE 0 TO 2 WHERE X = 5: WHERE is missing", 0);
+    int ci = ++i;
+    var *x = var_named(b, "X");
+    if (!x) return fail(b, at, "too many variables", 0);
+    double keep = x->v, v;
+    int8_t km = x->measured, kc = x->clbit;
+    uint32_t set[(1u << PHASE_MAX) / 32], N = 1u << n;
+    zero(set, sizeof set);
+    for (uint32_t k = 0; k < N; k++) {
+        x->v = (double)k; x->measured = 0;
+        int j = ci;
+        b->taint = 0;
+        if (expr(b, &j, &v)) return -1;
+        if (b->taint && recording(b)) return fail(b, ci, "on a device, the condition of PHASE cannot depend on a measurement", 0);
+        if (!ENDST(j)) return fail(b, j, "something is left after PHASE", 0);
+        if (v != 0) set[k >> 5] |= 1u << (k & 31);
+        i = j;
+    }
+    x->v = keep; x->measured = km; x->clbit = kc;
+    b->pc = i;
+    if (b->mode == M_REPLAY) return 0;
+    if (recording(b)) {
+        int need = phase_gates(b, at, set, lo, n, 0);
+        if (b->ngates + need > BASIQ_MAX_GATES) {
+            char m[100];
+            sbuf s = {m, 0, sizeof m};
+            sb_str(&s, "this PHASE needs ");
+            sb_int(&s, need);
+            sb_str(&s, " more gates, a device here takes ");
+            sb_int(&s, BASIQ_MAX_GATES);
+            return fail(b, at, m, 0);
+        }
+        return phase_gates(b, at, set, lo, n, 1) < 0 ? -1 : 0;
+    }
+    uint32_t dim = 1u << b->nq, mask = N - 1;
+    for (uint32_t k = 0; k < dim; k++) {
+        uint32_t xv = k >> lo & mask;
+        if (set[xv >> 5] >> (xv & 31) & 1) { b->re[k] = -b->re[k]; b->im[k] = -b->im[k]; }
+    }
+    return 0;
+}
+
+/* CALL NAME [n [TIMES]]: runs the block's lines n times, then goes on after the CALL. On a device the block's
+ * gates are written out each time. */
+static int do_call(basiq *b)
+{
+    int at = b->pc, i = b->pc + 1, k = -1;
+    if (TK(i).type == T_WORD && !TK(i).kw) {
+        for (int j = 0; j < b->nblocks; j++)
+            if (same_upper(b->src + TK(i).pos, TK(i).len, b->blocks[j].name)) { k = j; break; }
+    }
+    if (k < 0) return fail(b, i, "CALL needs the name of a BLOCK", 0);
+    i++;
+    double n = 1;
+    if (!ENDST(i)) {
+        int ni = i;
+        b->taint = 0;
+        if (expr(b, &i, &n)) return -1;
+        if (b->taint && recording(b)) return fail(b, ni, "on a device, how often a block runs cannot come from a measurement", 0);
+        if (ISKW(i, K_TIMES)) i++;
+        if (n != (double)(long long)n || n < 0 || n > 10000) return fail(b, ni, "CALL NAME n TIMES: n from 0 to 10000", 0);
+    }
+    if (!ENDST(i)) return fail(b, i, "something is left after CALL", 0);
+    if (recording(b) && b->cond) return fail(b, at, "on a device, CALL cannot depend on a measurement", 0);
+    if (n == 0) { b->pc = i; return 0; }
+    if (b->ncalls >= MAX_CALLS) return fail(b, at, "too many CALLs inside each other", 0);
+    callent *c = &b->calls[b->ncalls++];
+    c->ret = i; c->block = k; c->left = (int)n;
+    b->pc = b->blocks[k].body;
+    return 0;
+}
+/* END BLOCK: back to the CALL, or once more; reached without a CALL, the lines of a block are skipped */
+static int do_end_block(basiq *b)
+{
+    if (!b->ncalls) { b->pc += 2; return 0; }
+    callent *c = &b->calls[b->ncalls - 1];
+    if (b->blocks[c->block].end != b->pc) return fail(b, b->pc, "this END BLOCK is not the end of the block that was called", 0);
+    if (--c->left > 0) { b->pc = b->blocks[c->block].body; return 0; }
+    b->pc = c->ret;
+    b->ncalls--;
+    return 0;
+}
+static int do_block(basiq *b)
+{
+    for (int k = 0; k < b->nblocks; k++)
+        if (b->blocks[k].body == b->pc + 2) { b->pc = b->blocks[k].end + 2; return 0; }
+    return fail(b, b->pc, "BLOCK without END BLOCK", 0);
 }
 
 static int do_qubits(basiq *b)
@@ -919,8 +1106,8 @@ static int do_qubits(basiq *b)
 
 static int do_measure(basiq *b)
 {
-    int i = b->pc + 1, at = b->pc, q;
-    if (qubit_arg(b, &i, &q)) return -1;
+    int i = b->pc + 1, at = b->pc, q, last;
+    if (qubit_range(b, &i, &q, &last)) return -1;
     if (!ISKW(i, K_INTO)) return fail(b, i, "MEASURE q INTO variable", 0);
     i++;
     if (!is_var_token(b, i)) return fail(b, i, "a variable is expected after INTO", 0);
@@ -929,29 +1116,42 @@ static int do_measure(basiq *b)
     i++;
     if (!ENDST(i)) return fail(b, i, "something is left after MEASURE", 0);
     b->pc = i;
+    int n = last - q + 1;
     if (recording(b)) {
         if (b->cond) return fail(b, at, "on a device, MEASURE cannot depend on a measurement", 0);
-        if (b->nclbits >= MAX_CLBITS) return fail(b, at, "a device takes up to 64 measurements", 0);
-        int k = b->nclbits++;
-        copy(b->clname[k], v->name, 16);
-        v->measured = 1; v->clbit = (int8_t)k; v->v = 0;
-        b->cond = 0;
-        return add_gate(b, at, BQ_MEASURE, q, k, 0);
+        if (b->nclbits + n > MAX_CLBITS) return fail(b, at, "a device takes up to 64 measurements", 0);
+        for (int k = 0; k < n; k++) {
+            int c = b->nclbits++;
+            sbuf s = {b->clname[c], 0, 16};
+            int nl = slen(v->name);
+            if (n == 1) sb_str(&s, v->name);
+            else { sb_add(&s, v->name, nl > 12 ? 12 : nl); sb_str(&s, "."); sb_int(&s, k); }
+            b->clname[c][s.n < 16 ? s.n : 15] = 0;
+            if (add_gate(b, at, BQ_MEASURE, q + k, c, 0)) return -1;
+        }
+        v->measured = 1; v->clbit = n == 1 ? (int8_t)(b->nclbits - 1) : -1; v->v = 0;
+        return 0;
     }
-    if (b->mode == M_REPLAY) { v->v = (double)(b->reg >> b->mcount++ & 1); return 0; }
-    v->v = sv_measure(b, q);
+    double r = 0;
+    for (int k = 0; k < n; k++) {
+        int bit = b->mode == M_REPLAY ? (int)(b->reg >> b->mcount++ & 1) : sv_measure(b, q + k);
+        r += (double)bit * (double)(1u << k);
+    }
+    v->v = r;
     return 0;
 }
 
 static int do_reset(basiq *b)
 {
-    int i = b->pc + 1, at = b->pc, q;
-    if (qubit_arg(b, &i, &q)) return -1;
-    if (!ENDST(i)) return fail(b, i, "RESET takes one qubit", 0);
+    int i = b->pc + 1, at = b->pc, q, last;
+    if (qubit_range(b, &i, &q, &last)) return -1;
+    if (!ENDST(i)) return fail(b, i, "RESET takes one qubit, or a range: RESET 0 TO 2", 0);
     b->pc = i;
-    if (recording(b)) return add_gate(b, at, BQ_RESET, q, 0, 0);
-    if (b->mode == M_REPLAY) return 0;
-    if (sv_measure(b, q)) sv_gate(b, BQ_X, q, 0, 0);
+    for (int k = q; k <= last; k++) {
+        if (recording(b)) { if (add_gate(b, at, BQ_RESET, k, 0, 0)) return -1; continue; }
+        if (b->mode == M_REPLAY) continue;
+        if (sv_measure(b, k)) sv_gate(b, BQ_X, k, 0, 0);
+    }
     return 0;
 }
 
@@ -1247,7 +1447,7 @@ static int branch_kind(basiq *b, int i, int end)
         int kw = TK(k).kw;
         if (TK(k).type == T_NUM) return 0;                          /* THEN 100: a jump */
         if (TK(k).type == T_WORD && gate_kind(kw) && !ISOP(k + 1, '=')) gates++;
-        else if (kw == K_RESET) gates++;
+        else if (kw == K_RESET || kw == K_PHASE) gates++;
         else if (kw == K_PRINT || kw == K_LET || kw == K_SHOW || (is_var_token(b, k) && ISOP(k + 1, '='))) other++;
         else return 0;
     }
@@ -1347,6 +1547,9 @@ static int exec_stmt(basiq *b)
     case K_CX: case K_CZ: case K_SWAP: return do_gate(b, t->kw);
     case K_MEASURE: return do_measure(b);
     case K_RESET: return do_reset(b);
+    case K_PHASE: return do_phase(b);
+    case K_CALL: return do_call(b);
+    case K_BLOCK: return do_block(b);
     case K_SHOW: return do_show(b);
     case K_PRINT: return do_print(b);
     case K_INPUT: return do_input(b);
@@ -1357,7 +1560,7 @@ static int exec_stmt(basiq *b)
     case K_CONFIG:                                              /* read at loading */
         while (!(TK(b->pc).type == T_EOL || TK(b->pc).type == T_END || ISOP(b->pc, ':'))) b->pc++;
         return 0;
-    case K_END: b->pc = b->ntok; return 0;
+    case K_END: if (ISKW(i + 1, K_BLOCK)) return do_end_block(b); b->pc = b->ntok; return 0;
     case K_RUN: return 0;                                       /* handled by the loop */
     case K_ELSE: return fail(b, i, "ELSE without IF", 0);
     default: break;
@@ -1378,6 +1581,7 @@ static void reset_shot(basiq *b)
 {
     for (int k = 0; k < b->nvars; k++) { b->vars[k].v = 0; b->vars[k].measured = 0; b->vars[k].clbit = -1; }
     b->nfor = 0;
+    b->ncalls = 0;
     b->pc = 0;
     b->nq = 0;
     b->mcount = 0;

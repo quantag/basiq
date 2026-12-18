@@ -98,6 +98,13 @@ LANGUAGE = [
      "20 runs on the simulator:\n  20 x  1\n"),
     ("10 QUBITS 1\n20 MEASURE 0 INTO A\n30 PRINT \"in\"\n40 RUN 3 TIMES\n50 PRINT \"after: \"; A\n", "",
      "3 runs on the simulator:\n  3 x  in\nafter: 0\n"),
+    # ranges, PHASE, BLOCK and CALL
+    ("10 QUBITS 3\n20 X 0 TO 2\n30 RESET 1 TO 1\n40 MEASURE 0 TO 2 INTO N\n50 PRINT N\n", "", "5\n"),
+    ("10 QUBITS 2\n20 H 0 TO 1\n30 PHASE 0 TO 1 WHERE X = 3\n40 H 0 TO 1 : PHASE 0 TO 1 WHERE X = 0 : H 0 TO 1\n"
+     "50 MEASURE 0 TO 1 INTO N\n60 PRINT N\n70 RUN 200 TIMES\n", "", "200 runs on the simulator:\n  200 x  3\n"),
+    ("10 X = 7\n20 BLOCK B\n30 PRINT \"in \"; X\n40 END BLOCK\n50 CALL B 2 TIMES\n60 CALL B 0\n70 PRINT \"out\"\n", "",
+     "in 7\nin 7\nout\n"),
+    ("10 QUBITS 1\n20 BLOCK FLIP\n30 X 0\n40 END BLOCK\n50 CALL FLIP 3\n60 MEASURE 0 INTO A\n70 PRINT A\n", "", "1\n"),
 ]
 ERRORS = [
     ("10 QUBITS 2\n20 H 2\n", "line 20: qubits are numbered 0 to 1"),
@@ -113,6 +120,13 @@ ERRORS = [
     ("10 QUBITS 1\n20 CNOT 0, 0\n", "line 20: CNOT needs two different qubits"),
     ("10 PRINT 1\n10 PRINT 2\n", "this line number is used twice"),
     ("10 PRINT 1\n30 PRINT 3\n20 PRINT 2\n", "line 20: line numbers must grow from top to bottom"),
+    ("10 QUBITS 2\n20 CNOT 0 TO 1, 1\n", "line 20: CNOT takes two qubits, not a range"),
+    ("10 QUBITS 3\n20 H 2 TO 0\n", "line 20: a range of qubits goes up: 0 TO 2"),
+    ("10 QUBITS 2\n20 PHASE 0 TO 1\n", "line 20: PHASE 0 TO 2 WHERE X = 5: WHERE is missing"),
+    ("10 CALL NOPE\n", "line 10: CALL needs the name of a BLOCK"),
+    ("10 BLOCK A\n20 PRINT 1\n", "line 10: BLOCK without END BLOCK"),
+    ("10 BLOCK A\n20 BLOCK B\n30 END BLOCK\n", "line 20: a BLOCK cannot stand inside another"),
+    ("10 BLOCK A\n20 CALL A\n30 END BLOCK\n40 CALL A\n", "too many CALLs inside each other"),
 ]
 DEVICE = "10 CONFIG QPU=IBM, KEY=\"k\", CRN=\"c\"\n"
 DEVICE_ERRORS = [
@@ -129,6 +143,10 @@ DEVICE_ERRORS = [
     ("20 QUBITS 2\n30 H 0\n40 RUN 10 TIMES\n", "nothing is measured before RUN"),
     ("20 QUBITS 3\n30 MEASURE 0 INTO A\n40 MEASURE 1 INTO B\n50 MEASURE 2 INTO C\n60 IF A = 1 AND C = 1 THEN X 2\n70 RUN 5 TIMES\n",
      "line 60: on a device, a gate can depend on measurements only as IF A = 1 THEN (or A = 1 AND B = 0, measured one after the other)"),
+    ("20 QUBITS 3\n30 MEASURE 2 INTO A\n40 PHASE 0 TO 1 WHERE X = A\n50 RUN 5 TIMES\n",
+     "line 40: on a device, the condition of PHASE cannot depend on a measurement"),
+    ("20 QUBITS 3\n25 BLOCK F\n26 X 1\n27 END BLOCK\n30 MEASURE 2 INTO A\n40 IF A = 1 THEN CALL F\n50 RUN 5 TIMES\n",
+     "line 40: on a device, IF on a measurement may choose gates or printing"),
 ]
 
 
@@ -163,10 +181,29 @@ def compiler(exe, d):
     out = sh([os.path.join(d, "tele")]).stdout
     rows = re.findall(r"(\d+) x M1 = (\d)  M2 = (\d)  BOB = (\d)", out)
     assert len(rows) == 4 and all(r[3] == "0" for r in rows) and sum(int(r[0]) for r in rows) == 1000, out
+    # PHASE as gates (CX ladders with RZ), blocks written out: the compiled circuit finds what the simulator finds
+    four = example("grover3").replace("0 TO 2", "0 TO 3").replace("QUBITS 3", "QUBITS 4").replace(
+        "X = 5 ", "X * X MOD 15 = 4 ").replace("GROVER 2 TIMES", "GROVER")
+    for prog, want in ((example("grover3"), {5}), (four, {2, 7, 8, 13})):
+        src, cs = os.path.join(d, "g.baq"), os.path.join(d, "g.c")
+        open(src, "w").write(prog)
+        sh([exe, "-c", src, "-o", cs])
+        sh([os.environ.get("CC", "cc"), "-O1", "-iquote", os.path.join(ROOT, "include"), cs, "-o", os.path.join(d, "g"), "-lm"])
+        found = {}
+        for count, bits in re.findall(r"(\d+) x ((?:N\.\d = \d\s*)+)", sh([os.path.join(d, "g")]).stdout):
+            v = sum(int(b) << int(q) for q, b in re.findall(r"\.(\d+) = (\d)", bits))
+            found[v] = found.get(v, 0) + int(count)
+        if len(want) == 1:
+            assert found.get(5, 0) > 900, found                       # 2 rounds on 8: 94.5 %
+        else:
+            assert set(found) == want and min(found.values()) > 150, found
+        sim = table(basiq(exe, prog))
+        assert {int(k.split()[-1]) for k, c in sim.items() if c > 100} == want, sim
     bad = subprocess.run([exe, "-c", os.path.join(EX, "penny.baq")], capture_output=True, text=True)
     assert bad.returncode == 1 and "the compiler needs the value in the program" in bad.stderr, bad.stderr
     print("4) basiq -c: teleportation as a QDCIRC table (the corrections conditioned with QARM_IF) in a C program, "
-          "built with include/qarm.h: the state arrived in all 1000 shots; INPUT refused by the compiler")
+          "built with include/qarm.h: the state arrived in all 1000 shots; Grover with PHASE and a BLOCK as gates finds 5 of 8, "
+          "and the 4 roots of X*X MOD 15 = 4, as the simulator does; INPUT refused by the compiler")
 
 
 STUB_LIBQARM = r"""
@@ -266,6 +303,8 @@ def ibm(d):
         assert out.startswith("1000 runs on IBM Quantum (ibm_test, job job-1):"), out
         assert table(out) == {"Alice: 0  Bob: 0 / Twins!": 500, "Alice: 1  Bob: 1 / Twins!": 500}, out
         assert f.job["stub"] == [2, 4, 2, 1000, 1, 1] and f.polls == 3, f.job
+        out = basiq(exe, head + "10 QUBITS 2\n20 H 0 TO 1\n30 MEASURE 0 TO 1 INTO N\n40 PRINT \"N = \"; N\n50 RUN 1000 TIMES\n")
+        assert table(out) == {"N = 0": 500, "N = 3": 500}, out          # the stand-in's registers: 0, 3, 0, 3...
         bad = basiq(exe, head.replace(f.KEY, "wrong") + example("twins"), ok=False)
         assert "IBM Cloud refused the KEY" in bad and "bad key" in bad, bad
     finally:

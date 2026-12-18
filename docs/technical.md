@@ -95,6 +95,13 @@ circuit is being written, so it may not decide:
   them in the middle of the circuit, while the other qubits are still coherent. `ELSE` with gates is allowed on
   a single bit and becomes the inverse condition.
 
+`PHASE first TO last WHERE condition` evaluates the condition for every number X the qubits can hold. The
+simulator flips the signs of the marked amplitudes directly. In a circuit the phase is a diagonal
+diag((-1)^f(x)) = Π_S exp(i w_S Z_S) with w_S = (π/N) Σ_x f(x) (-1)^|x∧S| (its Walsh decomposition); each factor
+with w_S ≠ 0 is a CX ladder onto the highest qubit of S, an RZ(-2 w_S) and the ladder back. That is exact up to
+a global phase, and gives (n-1)·2^n + 1 gates at most for n qubits. `CALL` repeats a block's lines (a stack of 16
+calls); in a circuit the block's gates are written out each time.
+
 An `IF` on measurements whose branches only print or compute is not written into the circuit; the replay does
 it per shot. Because the replay starts each shot from the same seed, `RND` gives the same values in every shot
 on a device.
