@@ -1214,7 +1214,7 @@ static uint32_t period_from(const basiq *b, uint32_t k, uint32_t N)
  * of the numbers X that qubits first..last hold (N = 2^n of them). The qubits are put in equal superposition (H),
  * the oracle writes f(X) as a phase (e^(2 pi i f(X) g), g the golden ratio, so that different values get different
  * phases), and the quantum Fourier transform turns the period r into peaks at multiples of N / r. The measured k
- * gives r by continued fractions, checked on f; the variable gets r, or 0 when this shot missed. a ^ b MOD m is
+ * gives r by continued fractions, checked on f; the variable gets r, or -1 when this shot missed. a ^ b MOD m is
  * worked out exactly, so OF 7 ^ X MOD 15 is Shor's order finding for 15. */
 static int do_period(basiq *b)
 {
@@ -1269,7 +1269,8 @@ static int do_period(basiq *b)
         int bit = b->mode == M_REPLAY ? (int)(b->reg >> b->mcount++ & 1) : sv_measure(b, lo + m);
         k |= (uint32_t)bit << (n - 1 - m);
     }
-    v->v = (double)period_from(b, k, N);
+    uint32_t r = period_from(b, k, N);                         /* checked on f; 0: this shot missed */
+    v->v = r ? (double)r : -1;
     return 0;
 }
 
@@ -1289,8 +1290,11 @@ static int grover_rounds(uint32_t marked, uint32_t N)
     return k;
 }
 
-/* INTO variable after SEARCH or BV: the same as MEASURE lo TO lo + n - 1 INTO variable */
-static int measure_into(basiq *b, int at, int into, int lo, int n)
+/* INTO variable after SEARCH or BV: MEASURE lo TO lo + n - 1 INTO variable, then the check of QISA's instruction on
+ * the measured number (docs/qarm_isa.md 3.1, rule 2): a number that passes is the answer, a shot that missed gives
+ * -1 ("not found"), never an unchecked number. ok: the numbers that pass. On a device the variable is worked out
+ * from the measured bits after the run, so it cannot steer a gate (IF on it) in the same shot. */
+static int measure_into(basiq *b, int at, int into, int lo, int n, const uint32_t *ok)
 {
     var *v = var_of(b, into);
     if (!v) return fail(b, into, "too many variables", 0);
@@ -1305,15 +1309,15 @@ static int measure_into(basiq *b, int at, int into, int lo, int n)
             b->clname[c][s.n < 16 ? s.n : 15] = 0;
             if (add_gate(b, at, BQ_MEASURE, lo + k, c, 0)) return -1;
         }
-        v->measured = 1; v->clbit = n == 1 ? (int8_t)(b->nclbits - 1) : -1; v->v = 0;
+        v->measured = 1; v->clbit = -1; v->v = 0;
         return 0;
     }
-    double r = 0;
+    uint32_t r = 0;
     for (int k = 0; k < n; k++) {
         int bit = b->mode == M_REPLAY ? (int)(b->reg >> b->mcount++ & 1) : sv_measure(b, lo + k);
-        r += (double)bit * (double)(1u << k);
+        r |= (uint32_t)bit << k;
     }
-    v->v = r;
+    v->v = ok[r >> 5] >> (r & 31) & 1 ? (double)r : -1;
     return 0;
 }
 
@@ -1343,7 +1347,9 @@ static int do_bv(basiq *b)
     if (phase_apply(b, at, set, lo, n)) return -1;
     for (int q = lo; q <= hi; q++) if (apply(b, at, BQ_H, q, 0, 0)) return -1;
     b->pc = i;
-    return measure_into(b, at, into, lo, n);
+    zero(set, sizeof set);                                     /* QBV's check: the measured s is f's own string */
+    set[s >> 5] |= 1u << (s & 31);
+    return measure_into(b, at, into, lo, n, set);
 }
 
 /* ---------- MIN, COUNT, AMPEST, COLLISION, SIMON: on the simulator only ----------
@@ -1416,10 +1422,15 @@ static int alg_head(basiq *b, int *i, int *lo, int *n, const char *what, const c
     (void)example;
     return 0;
 }
+/* count 2: two variables; 1: one; -2: one, and a second if a comma follows (vars[1] = -1 without it) */
 static int alg_into(basiq *b, int *i, int *vars, int count, const char *what)
 {
     if (!ISKW(*i, K_INTO)) return fail(b, *i, what, count == 2 ? " needs INTO and two variables: INTO X, Y" : " needs INTO and a variable: INTO V");
     (*i)++;
+    if (count < 0) {
+        vars[1] = -1;
+        count = ISOP(*i + 1, ',') ? 2 : 1;
+    }
     for (int k = 0; k < count; k++) {
         if (k) { if (!ISOP(*i, ',')) return fail(b, *i, what, " needs INTO and two variables: INTO X, Y"); (*i)++; }
         if (!is_var_token(b, *i)) return fail(b, *i, "a variable is expected after INTO", 0);
@@ -1482,30 +1493,41 @@ static double qpe_sample(basiq *b, double a, int t)
     return s * s;
 }
 
+/* the error bound of amplitude estimation with t precision qubits around the estimate a: |a~ - a| <= 2 pi
+ * sqrt(a (1 - a)) / 2^t + pi^2 / 4^t, with probability >= 8 / pi^2 (Brassard, Hoyer, Mosca, Tapp) */
+static double qpe_bound(double a, int t)
+{
+    double T = (double)(1u << t);
+    if (a < 0) a = 0;
+    if (a > 1) a = 1;
+    return 2 * PI_ * bq_sqrt(a * (1 - a)) / T + PI_ * PI_ / (T * T);
+}
+
 /* COUNT first TO last WHERE condition INTO C: quantum counting, QISA's QCOUNT: about how many X make the condition
  * true, from the phase estimation of the Grover step with n + 3 precision qubits (simulated apart) */
 static int do_count(basiq *b)
 {
-    int at = b->pc, i = b->pc + 1, lo, n, v;
+    int at = b->pc, i = b->pc + 1, lo, n, v[2];
     uint32_t set[(1u << PHASE_MAX) / 32];
     if (alg_head(b, &i, &lo, &n, "COUNT", "") || where_set(b, at, &i, n, set, "COUNT 0 TO 5 WHERE X MOD 3 = 0 INTO C") ||
-        alg_into(b, &i, &v, 1, "COUNT") || sim_only(b, at, "COUNT")) return -1;
+        alg_into(b, &i, v, -2, "COUNT") || sim_only(b, at, "COUNT")) return -1;
     b->pc = i;
     if (b->mode == M_REPLAY) return 0;
     uint32_t N = 1u << n, M = 0;
     for (uint32_t k = 0; k < N; k++) M += INSET(set, k);
     int t = n + 3 > 14 ? 14 : n + 3;
     double est = qpe_sample(b, (double)M / N, t) * N;
-    return set_var(b, v, bq_floor(est + 0.5));
+    if (set_var(b, v[0], bq_floor(est + 0.5))) return -1;
+    return v[1] < 0 ? 0 : set_var(b, v[1], qpe_bound(est / N, t) * N);
 }
 
 /* AMPEST first TO last OF g INTO M: amplitude estimation, QISA's QAMPEST: about the mean of g(X), g whole and not
  * negative, from the phase estimation of the amplitude mean / 2^k (k the bits g's largest value needs) */
 static int do_ampest(basiq *b)
 {
-    int at = b->pc, i = b->pc + 1, lo, n, v;
+    int at = b->pc, i = b->pc + 1, lo, n, v[2];
     if (alg_head(b, &i, &lo, &n, "AMPEST", "") || of_table(b, at, &i, n, "AMPEST 0 TO 5 OF X MOD 10 INTO M") ||
-        alg_into(b, &i, &v, 1, "AMPEST") || sim_only(b, at, "AMPEST")) return -1;
+        alg_into(b, &i, v, -2, "AMPEST") || sim_only(b, at, "AMPEST")) return -1;
     b->pc = i;
     if (b->mode == M_REPLAY) return 0;
     uint32_t N = 1u << n;
@@ -1518,7 +1540,9 @@ static int do_ampest(basiq *b)
     double K = 2;
     while (K <= top) K *= 2;
     int t = n + 3 > 14 ? 14 : n + 3;
-    return set_var(b, v, qpe_sample(b, sum / N / K, t) * K);
+    double a = qpe_sample(b, sum / N / K, t);
+    if (set_var(b, v[0], a * K)) return -1;
+    return v[1] < 0 ? 0 : set_var(b, v[1], qpe_bound(a, t) * K);
 }
 
 /* COLLISION first TO last OF f INTO X, Y: Brassard-Hoyer-Tapp, QISA's QCOLLISION: X < Y with f(X) = f(Y). f is
@@ -1570,7 +1594,7 @@ static int do_collision(basiq *b)
                 return set_var(b, v[0], a) ? -1 : set_var(b, v[1], c);
             }
     }
-    return fail(b, at, "COLLISION: no collision found", 0);
+    return set_var(b, v[0], -1) ? -1 : set_var(b, v[1], -1);    /* not found within 20 tries: -1, -1 */
 }
 
 /* SIMON first TO last OF f INTO S: Simon's algorithm, QISA's QSIMON: the S with f(X) = f(X XOR S) for every X. Each
@@ -1616,7 +1640,7 @@ static int do_simon(basiq *b)
         while (x < N && b->fx[x] == b->fx[x ^ s]) x++;
         if (x == N) return set_var(b, v, (double)s);
     }
-    return set_var(b, v, (double)s0);                          /* too few equations: the check finds it */
+    return set_var(b, v, -1);                                  /* too few equations: not found (no classical answer) */
 }
 
 /* SEARCH first TO last WHERE condition [INTO variable]: Grover's search, QISA's QSEARCH, over the numbers X that
@@ -1660,7 +1684,7 @@ static int do_search(basiq *b)
     }
     b->pc = i;
     if (into < 0) return 0;
-    return measure_into(b, at, into, lo, n);
+    return measure_into(b, at, into, lo, n, set);              /* QSEARCH's check: f(N) true, else -1 */
 }
 
 /* CALL NAME [n [TIMES]]: runs the block's lines n times, then goes on after the CALL. On a device the block's

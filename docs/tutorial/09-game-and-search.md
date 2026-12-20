@@ -35,7 +35,7 @@ Four cards lie face down, numbered 0 to 3. One is the ace. An ordinary search tu
 50 RUN 100 TIMES
 ```
 
-All 100 shots find card 3. The two qubits hold a number X from 0 to 3, and `WHERE X = 3` says which number you are looking for. `SEARCH` does the rest: it puts the qubits in superposition, runs as many rounds of Grover's search as give the best chance, and `INTO CARD` measures the answer.
+All 100 shots find card 3. The two qubits hold a number X from 0 to 3, and `WHERE X = 3` says which number you are looking for. `SEARCH` does the rest: it puts the qubits in superposition, runs as many rounds of Grover's search as give the best chance, and `INTO CARD` measures the qubits and checks the number on the condition. A number that passes is the answer. When a shot measures a number that does not, which Grover's search allows (for four cards it never happens, for eight it happens about once in 18 shots), the variable gets -1: "not found in this shot", never a wrong card.
 
 The condition can be any calculation, and the qubits can be more. Here the search looks among 64 numbers for those that leave 3 when divided by 7 and are larger than 20:
 
@@ -46,7 +46,7 @@ The condition can be any calculation, and the qubits can be more. Here the searc
 40 RUN 100 TIMES
 ```
 
-Every shot gives one of the six answers 24, 31, 38, 45, 52 and 59. For N numbers, Grover's search needs about √N looks instead of N. For a million that is about 800 instead of up to a million.
+Almost every shot gives one of the six answers 24, 31, 38, 45, 52 and 59; a shot that missed prints -1. For N numbers, Grover's search needs about √N looks instead of N. For a million that is about 800 instead of up to a million.
 
 ## Inside SEARCH: the oracle and the diffusion
 
@@ -65,7 +65,7 @@ Every shot gives one of the six answers 24, 31, 38, 45, 52 and 59. For N numbers
 100 RUN 1000 TIMES
 ```
 
-About 945 shots in 1000 find 5. One round of oracle and diffusion turns the state a little towards the marked number. With N numbers the best is about π/4 · √N rounds: one for 4, two for 8, three for 16. More rounds turn past the answer, and the chance falls again. Try `CALL GROVER 3 TIMES`. `SEARCH` counts the marked numbers and chooses the rounds itself.
+About 945 shots in 1000 find 5, and the others print another number: here `MEASURE` gives what the qubits showed, a **measurement**, and nothing checks it. That is the difference from `SEARCH ... INTO N`, which checks the number and gives -1 when a shot missed. One round of oracle and diffusion turns the state a little towards the marked number. With N numbers the best is about π/4 · √N rounds: one for 4, two for 8, three for 16. More rounds turn past the answer, and the chance falls again. Try `CALL GROVER 3 TIMES`. `SEARCH` counts the marked numbers and chooses the rounds itself.
 
 On IBM Quantum both `SEARCH` and `PHASE` become ordinary gates, CX and RZ, so the same program runs on a real chip.
 
@@ -76,12 +76,12 @@ Grover finds a number. Peter Shor showed in 1994 that a quantum computer can als
 ```baq
 10 QUBITS 8
 20 PERIOD 0 TO 7 OF 7 ^ X MOD 15 INTO R
-30 H = 7 ^ (R / 2) MOD 15
-40 IF R = 0 THEN PRINT "missed" ELSE PRINT "period "; R; ": 15 = "; GCD(H - 1, 15); " x "; GCD(H + 1, 15)
+30 IF R > 0 THEN H = 7 ^ (R / 2) MOD 15
+40 IF R < 0 THEN PRINT "missed" ELSE PRINT "period "; R; ": 15 = "; GCD(H - 1, 15); " x "; GCD(H + 1, 15)
 50 RUN 1000 TIMES
 ```
 
-About 9 shots in 10 find the period 4 and 15 = 3 x 5; the others measure 0, which says nothing, and print "missed". Inside, `PERIOD` puts the qubits in superposition, writes 7^X MOD 15 into the phase of each state, and runs the quantum Fourier transform, which turns a period into peaks that the measurement finds. For 15 an ordinary computer is faster, of course. Shor's algorithm matters for numbers with hundreds of digits, which need far more qubits than any chip has today.
+About 9 shots in 10 find the period 4 and 15 = 3 x 5. In the others the measured number gives no period that passes the check on 7^X MOD 15 (a measured 0 says nothing at all), so R is -1 and the shot prints "missed". Inside, `PERIOD` puts the qubits in superposition, writes 7^X MOD 15 into the phase of each state, and runs the quantum Fourier transform, which turns a period into peaks that the measurement finds. For 15 an ordinary computer is faster, of course. Shor's algorithm matters for numbers with hundreds of digits, which need far more qubits than any chip has today.
 
 ## Your turn
 
@@ -89,7 +89,7 @@ Change the search so that it finds all numbers from 0 to 15 whose square leaves 
 
 <details><summary>One solution</summary>
 
-Four qubits hold the numbers 0 to 15. Four of them qualify, and the search finds each about equally often.
+Four qubits hold the numbers 0 to 15. Four of them qualify, and the search finds each about equally often; a shot that missed prints -1.
 
 ```baq
 10 QUBITS 4

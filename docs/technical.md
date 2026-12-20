@@ -105,7 +105,10 @@ calls); in a circuit the block's gates are written out each time.
 `SEARCH first TO last WHERE condition` marks the same set and counts it (M of N = 2^n). The number of rounds k is
 the one after which sin²((2k+1)θ), sin²θ = M/N, stops growing; it is found by turning the two amplitudes round by
 round, without trigonometry. The statement is H on the qubits, then k times the oracle (the phase of the set) and
-the diffusion (H, the phase of {0}, H), each phase as above; INTO measures the qubits as MEASURE does.
+the diffusion (H, the phase of {0}, H), each phase as above; INTO measures the qubits as MEASURE does, then checks
+the number on the set: a marked number is the answer, any other gives -1 (ISA 1.8.1, section 3.1, rule 2). The
+check runs per shot, on a device in the replay, so a variable from SEARCH, PERIOD or BV is not a classical bit of
+the circuit and cannot steer a gate.
 
 `PERIOD first TO last OF f INTO v` evaluates f for every X (a ^ b MOD m exactly, by modular powers) and refuses
 a function with no period below N. The oracle is the diagonal e^(2πi·frac(f(x)·g)), g = (√5 - 1)/2, so that
@@ -113,17 +116,19 @@ different values of f get different phases; written as gates like PHASE, with w_
 f has period r, the amplitude of k after the Fourier transform, Σ_x e^(iθ(x)) e^(2πi xk/N), is non-zero only near
 multiples of N/r (exactly on them when r divides N). The transform has no final swaps: bit n-1-m of k is on qubit
 m. The measured k gives r from the denominators of the continued fraction of k/N and their multiples up to 4,
-each checked on f, then the least divisor that is still a period; k = 0 gives 0 (a missed shot) unless f is
-constant. On a device this happens in the replay, per shot.
+each checked on f, then the least divisor that is still a period; a shot with no candidate that passes, and k = 0
+unless f is constant, gives -1 (a missed shot). On a device this happens in the replay, per shot.
 
 `BV` is H, the phase of the condition, H and a measurement: exact for a condition s·X mod 2 (+c), which is
-checked first. `MIN`, `COUNT`, `AMPEST`, `COLLISION` and `SIMON` are refused in a device program. On the simulator
+checked first (s is then known from the condition, and a measured string other than s gives -1). `MIN`, `COUNT`, `AMPEST`, `COLLISION` and `SIMON` are refused in a device program. On the simulator
 MIN is Dürr-Høyer (BBHT searches for f below the best so far, budget 22.5√N + 2n²), COLLISION is
 Brassard-Høyer-Tapp (a random set K of ⌈N^(1/3)⌉, then BBHT for an X outside K with a value in f(K)), SIMON
 repeats H, the phase e^(2πi f g) as in PERIOD, H and a measurement (each Y has Y·S = 0) until n - 1 independent Y,
-then solves over GF(2) and checks S on f. COUNT and AMPEST sample one outcome of phase estimation of the Grover
+then solves over GF(2) and checks S on f; if 8n + 16 queries leave more than one candidate, or COLLISION's 20 tries
+find none, the variables get -1 (not found), never a classical answer. COUNT and AMPEST sample one outcome of phase estimation of the Grover
 rotation (sin²θ = M/N, or mean/2^k) with n + 3 precision bits from its exact distribution, sin²(π2^t δ) /
-(2^2t sin²(πδ)), and return N sin²(πk/2^t) (or 2^k sin²(πk/2^t)).
+(2^2t sin²(πδ)), and return N sin²(πk/2^t) (or 2^k sin²(πk/2^t)); the optional second variable gets the bound
+2π√(a(1-a))/2^t + π²/4^t at the estimate a, times N (or 2^k), which holds with probability at least 8/π².
 
 An `IF` on measurements whose branches only print or compute is not written into the circuit; the replay does
 it per shot. Because the replay starts each shot from the same seed, `RND` gives the same values in every shot

@@ -286,6 +286,21 @@ Puts qubit q back into 0, whatever its state was. If q was entangled, the other 
 40 SHOW 0
 ```
 
+### What a variable gets: measurements, answers and estimates
+
+QISA separates five kinds of result ([the specification](https://github.com/quantag/qnative/blob/main/docs/qarm_isa.md), section 3.1), and BASIQ keeps them apart:
+
+| statement | what the variable gets | kind |
+|---|---|---|
+| `MEASURE ... INTO A` | what the qubits showed in this shot | a **measurement**: nothing is checked |
+| `SEARCH`, `PERIOD`, `BV`, `COLLISION`, `SIMON` `... INTO A` | a number that passed the instruction's check on the condition or function | a **verified** answer |
+| the same, when this shot or these tries found none | -1 | **not found**: not a proof that there is none |
+| `MIN ... INTO V` | an X found by Dürr-Høyer | verified as an X; the least with high probability |
+| `COUNT`, `AMPEST ... INTO C, E` | the estimate, and in E its error bound | an **estimate**: within E with probability at least 8/π² |
+| an error before the run: "no X makes the condition true" | nothing runs | **classical**: BASIQ checked every X on the CPU |
+
+A shot is one run of the circuit, so the probability of success is per shot: RUN's table shows how many shots found the answer and how many printed -1. On a device the checks run on each shot's measured bits after the run (the replay), and a checked variable cannot steer a gate in the same shot. `basiq -c` compiles the circuit into QISA and prints the measured bits: measurements, not checked answers.
+
 ### PHASE
 
 `PHASE q WHERE condition` · `PHASE first TO last WHERE condition`
@@ -305,28 +320,28 @@ The qubits from first to last hold a number X (qubit `first` is the lowest bit).
 
 `SEARCH first TO last WHERE condition` · `SEARCH first TO last WHERE condition INTO variable`
 
-Grover's search, QISA's QSEARCH: it finds a number X that makes the condition true. The qubits from first to last hold X (qubit `first` is the lowest bit). SEARCH puts them in equal superposition and runs the rounds of Grover's search, the oracle `PHASE ... WHERE condition` and the diffusion, as many as give the best chance: it counts the numbers that make the condition true and chooses the rounds from that. `INTO variable` then measures the qubits into the variable, as `MEASURE first TO last INTO` does; without INTO, the qubits stay for the statements that follow.
+Grover's search, QISA's QSEARCH: it finds a number X that makes the condition true. The qubits from first to last hold X (qubit `first` is the lowest bit). SEARCH puts them in equal superposition and runs the rounds of Grover's search, the oracle `PHASE ... WHERE condition` and the diffusion, as many as give the best chance: it counts the numbers that make the condition true and chooses the rounds from that. `INTO variable` then measures the qubits and checks the measured number on the condition, as QISA's QSEARCH checks its answer: the variable gets the number when it makes the condition true, and **-1 when it does not** (this shot missed). It never gets an unchecked number. Without INTO, the qubits stay for the statements that follow, and a later `MEASURE` gives what they show, unchecked.
 
 ```baq
 10 QUBITS 3
 20 SEARCH 0 TO 2 WHERE X = 5 INTO N
-30 PRINT "Found: "; N
+30 IF N < 0 THEN PRINT "missed" ELSE PRINT "Found: "; N
 40 RUN 1000 TIMES
 ```
 
-About 945 shots of 1000 find 5. When several numbers make the condition true, each comes about equally often. When none does, SEARCH says so. On a device SEARCH becomes ordinary gates, as PHASE does. It takes up to 12 qubits, and the condition must not use a measured variable on a device. [BLOCK and CALL](#block-and-call) show the same search written out step by step.
+About 945 shots of 1000 find 5, and the other 55 or so print "missed": with two rounds of Grover's search over eight numbers, one shot finds the marked one with probability sin²(5θ) = 0.945, sin²θ = 1/8. When several numbers make the condition true, each comes about equally often. When none does, SEARCH stops the program with an error before anything runs (BASIQ checks every X first, classically). On a device SEARCH becomes ordinary gates, as PHASE does. It takes up to 12 qubits, and the condition must not use a measured variable on a device. [BLOCK and CALL](#block-and-call) show the same search written out step by step.
 
 ### PERIOD
 
 `PERIOD first TO last OF expression INTO variable`
 
-Shor's period finding, QISA's QPERIOD: it finds the period r of a function of X, the least r with f(X + r) = f(X). The qubits from first to last hold X (at least 2 of them, N = 2^n numbers). PERIOD puts them in equal superposition, writes f(X) into the phase of each state (the oracle), and runs the quantum Fourier transform, which turns the period into peaks at multiples of N / r. `INTO variable` measures the qubits and works out r from the measured number by continued fractions, checked on the function; when a shot misses (it measured 0, or a number that gives no period), the variable gets 0.
+Shor's period finding, QISA's QPERIOD: it finds the period r of a function of X, the least r with f(X + r) = f(X). The qubits from first to last hold X (at least 2 of them, N = 2^n numbers). PERIOD puts them in equal superposition, writes f(X) into the phase of each state (the oracle), and runs the quantum Fourier transform, which turns the period into peaks at multiples of N / r. `INTO variable` measures the qubits and works out r from the measured number by continued fractions, checked on the function; when a shot misses (it measured 0, or a number that gives no period that passes the check), the variable gets -1.
 
 ```baq
 10 QUBITS 8
 20 PERIOD 0 TO 7 OF 7 ^ X MOD 15 INTO R
-30 H = 7 ^ (R / 2) MOD 15
-40 IF R = 0 THEN PRINT "missed" ELSE PRINT "period "; R; ": 15 = "; GCD(H - 1, 15); " x "; GCD(H + 1, 15)
+30 IF R > 0 THEN H = 7 ^ (R / 2) MOD 15
+40 IF R < 0 THEN PRINT "missed" ELSE PRINT "period "; R; ": 15 = "; GCD(H - 1, 15); " x "; GCD(H + 1, 15)
 50 RUN 1000 TIMES
 ```
 
@@ -336,7 +351,7 @@ About 890 shots of 1000 find the period 4, and with it the factors of 15: 7² MO
 
 `BV first TO last WHERE condition INTO variable`
 
-Bernstein-Vazirani, QISA's QBV: the condition is the parity of some of X's bits (plus perhaps a constant), and BV finds which bits, the hidden string s, with one query. It is H on the qubits, the oracle `PHASE ... WHERE condition`, H again, and the measurement into the variable: every shot gives s.
+Bernstein-Vazirani, QISA's QBV: the condition is the parity of some of X's bits (plus perhaps a constant), and BV finds which bits, the hidden string s, with one query. It is H on the qubits, the oracle `PHASE ... WHERE condition`, H again, and the measurement into the variable, checked: every shot of the simulator gives s. On a device a shot whose measured string is not s (noise) gives -1.
 
 ```baq
 10 QUBITS 4
@@ -349,17 +364,17 @@ The condition is bit 0 of X plus bit 2 of X, mod 2, so all 100 shots print s = 5
 
 ### MIN, COUNT, AMPEST, COLLISION, SIMON
 
-`MIN first TO last OF f INTO V` · `COUNT first TO last WHERE condition INTO C` · `AMPEST first TO last OF g INTO M` · `COLLISION first TO last OF f INTO X, Y` · `SIMON first TO last OF f INTO S`
+`MIN first TO last OF f INTO V` · `COUNT first TO last WHERE condition INTO C [, E]` · `AMPEST first TO last OF g INTO M [, E]` · `COLLISION first TO last OF f INTO X, Y` · `SIMON first TO last OF f INTO S`
 
 The rest of QISA's algorithm commands, one statement each. They run **on the simulator only**: each needs several runs with classical steps between them, or a register of precision qubits, which one circuit per RUN on a device cannot hold.
 
 | statement | QISA | what the variable gets |
 |---|---|---|
-| `MIN 0 TO 4 OF (X - 11) ^ 2 INTO V` | QMIN | the X with the least f(X), here 11: Dürr-Høyer, Grover's search for a smaller value again and again |
-| `COUNT 0 TO 5 WHERE X MOD 3 = 0 INTO C` | QCOUNT | about how many X make the condition true, here 22: quantum counting |
-| `AMPEST 0 TO 5 OF X MOD 10 INTO M` | QAMPEST | about the mean of g(X), here 4.3125: amplitude estimation; g whole and not negative |
-| `COLLISION 0 TO 4 OF X * X MOD 17 INTO P, Q` | QCOLLISION | P < Q with f(P) = f(Q): Brassard-Høyer-Tapp |
-| `SIMON 0 TO 3 OF X MOD 8 INTO S` | QSIMON | the S with f(X) = f(X XOR S) for every X, here 8: Simon's algorithm |
+| `MIN 0 TO 4 OF (X - 11) ^ 2 INTO V` | QMIN | an X whose f(X) no further search could beat, here 11: Dürr-Høyer, Grover's search for a smaller value again and again; the least with high probability, not checked |
+| `COUNT 0 TO 5 WHERE X MOD 3 = 0 INTO C [, E]` | QCOUNT | an estimate of how many X make the condition true, here about 22: quantum counting; E gets its error bound, which holds with probability at least 8/π² |
+| `AMPEST 0 TO 5 OF X MOD 10 INTO M [, E]` | QAMPEST | an estimate of the mean of g(X), here about 4.3125: amplitude estimation; g whole and not negative; E as for COUNT |
+| `COLLISION 0 TO 4 OF X * X MOD 17 INTO P, Q` | QCOLLISION | P < Q with f(P) = f(Q), checked: Brassard-Høyer-Tapp; -1 and -1 when 20 tries found none |
+| `SIMON 0 TO 3 OF X MOD 8 INTO S` | QSIMON | the S with f(X) = f(X XOR S) for every X, here 8, checked: Simon's algorithm; -1 when the queries left more than one candidate |
 
 ```baq
 10 QUBITS 6
