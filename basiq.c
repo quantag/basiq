@@ -54,14 +54,14 @@ enum { T_EOL = 1, T_END, T_NUM, T_STR, T_WORD, T_OP };
 enum {
     K_NONE, K_QUBITS, K_H, K_X, K_Y, K_Z, K_S, K_T, K_RX, K_RY, K_RZ, K_CNOT, K_CX, K_CZ, K_SWAP, K_MEASURE, K_INTO,
     K_RESET, K_SHOW, K_RUN, K_TIMES, K_ON, K_CONFIG, K_LET, K_PRINT, K_INPUT, K_IF, K_THEN, K_ELSE, K_FOR, K_TO,
-    K_STEP, K_NEXT, K_GOTO, K_END, K_AND, K_OR, K_NOT, K_MOD, K_RND, K_INT, K_ABS, K_SQR, K_PI, K_SIN, K_COS,
-    K_PHASE, K_WHERE, K_BLOCK, K_CALL, K_SEARCH, K_COUNT
+    K_STEP, K_NEXT, K_GOTO, K_END, K_AND, K_OR, K_NOT, K_MOD, K_RND, K_INT, K_ABS, K_SQR, K_PI, K_SIN, K_COS, K_GCD,
+    K_PHASE, K_WHERE, K_BLOCK, K_CALL, K_SEARCH, K_PERIOD, K_OF, K_COUNT
 };
 static const char *const KW[K_COUNT] = {
     "", "QUBITS", "H", "X", "Y", "Z", "S", "T", "RX", "RY", "RZ", "CNOT", "CX", "CZ", "SWAP", "MEASURE", "INTO",
     "RESET", "SHOW", "RUN", "TIMES", "ON", "CONFIG", "LET", "PRINT", "INPUT", "IF", "THEN", "ELSE", "FOR", "TO",
-    "STEP", "NEXT", "GOTO", "END", "AND", "OR", "NOT", "MOD", "RND", "INT", "ABS", "SQR", "PI", "SIN", "COS",
-    "PHASE", "WHERE", "BLOCK", "CALL", "SEARCH"
+    "STEP", "NEXT", "GOTO", "END", "AND", "OR", "NOT", "MOD", "RND", "INT", "ABS", "SQR", "PI", "SIN", "COS", "GCD",
+    "PHASE", "WHERE", "BLOCK", "CALL", "SEARCH", "PERIOD", "OF"
 };
 /* one-letter gates may also be variables: X = 1 assigns, X 0 is a gate */
 #define NAMEABLE(k) ((k) >= K_H && (k) <= K_T)
@@ -129,6 +129,9 @@ struct basiq {
     /* the simulator */
     int nq;
     double re[DIM], im[DIM], probs[DIM];
+    double theta[DIM], fx[DIM]; /* PHASE, PERIOD: a diagonal's angles; PERIOD: f(X) */
+    int pw;                     /* the last factor was a whole power pw_b ^ pw_e (for a ^ b MOD m) */
+    double pw_b, pw_e;
     int show_q;
     double bloch[3];
     /* the circuit */
@@ -592,10 +595,25 @@ static int primary(basiq *b, int *i, double *v)
         (*i)++;
         return 0;
     }
-    if (t->type == T_WORD && t->kw >= K_RND && t->kw <= K_COS) {
+    if (t->type == T_WORD && t->kw >= K_RND && t->kw <= K_GCD) {
         int k = t->kw;
         (*i)++;
         if (k == K_PI) { *v = PI_; return 0; }
+        if (k == K_GCD) {                                       /* GCD(a, b): the greatest common divisor */
+            double a, c;
+            if (!ISOP(*i, '(')) return fail(b, *i, "GCD needs two values in parentheses: GCD(12, 18)", 0);
+            (*i)++;
+            if (expr(b, i, &a)) return -1;
+            if (!ISOP(*i, ',')) return fail(b, *i, "GCD needs two values in parentheses: GCD(12, 18)", 0);
+            (*i)++;
+            if (expr(b, i, &c)) return -1;
+            if (!ISOP(*i, ')')) return fail(b, *i, "\")\" is missing", 0);
+            (*i)++;
+            a = bq_floor(a < 0 ? -a : a); c = bq_floor(c < 0 ? -c : c);
+            while (c > 0) { double r = a - c * bq_floor(a / c); a = c; c = r; }
+            *v = a;
+            return 0;
+        }
         double a = 1;
         int arg = ISOP(*i, '(');
         if (arg) {
@@ -634,33 +652,65 @@ static int power(basiq *b, int *i, double *v)
         double e;
         if (power(b, i, &e)) return -1;
         if (e == (double)(long long)e && e >= 0 && e <= 1024) {
-            double r = 1;
+            double r = 1, base = *v;
             for (long long k = 0; k < (long long)e; k++) r *= *v;
             *v = r;
+            if (base == (double)(long long)base && base >= 0 && base < 9007199254740992.0) {
+                b->pw = 1; b->pw_b = base; b->pw_e = e;
+                return 0;
+            }
         } else if (e == 0.5) *v = bq_sqrt(*v);
         else return fail(b, *i, "^ takes a whole power from 0 to 1024, or 0.5", 0);
     }
+    b->pw = 0;
     return 0;
+}
+/* a * b mod m, exact for whole numbers below 2^53 (by doubling: the core has no 128-bit numbers) */
+static uint64_t mulmod_(uint64_t a, uint64_t b, uint64_t m)
+{
+    uint64_t r = 0;
+    a %= m;
+    while (b) {
+        if (b & 1) { r += a; if (r >= m) r -= m; }
+        a += a; if (a >= m) a -= m;
+        b >>= 1;
+    }
+    return r;
+}
+static double powmod_(double base, double e, double m)
+{
+    uint64_t r = 1 % (uint64_t)m, a = (uint64_t)base % (uint64_t)m, k = (uint64_t)e;
+    while (k) {
+        if (k & 1) r = mulmod_(r, a, (uint64_t)m);
+        a = mulmod_(a, a, (uint64_t)m);
+        k >>= 1;
+    }
+    return (double)r;
 }
 static int unary(basiq *b, int *i, double *v)
 {
-    if (ISOP(*i, '-')) { (*i)++; if (unary(b, i, v)) return -1; *v = -*v; return 0; }
+    if (ISOP(*i, '-')) { (*i)++; if (unary(b, i, v)) return -1; *v = -*v; b->pw = 0; return 0; }
     if (ISOP(*i, '+')) { (*i)++; return unary(b, i, v); }
     return power(b, i, v);
 }
 static int term(basiq *b, int *i, double *v)
 {
     if (unary(b, i, v)) return -1;
+    int pw = b->pw;                     /* a ^ b MOD m is worked out exactly, as Shor's a^x mod N needs */
+    double pb = b->pw_b, pe = b->pw_e;
     while (ISOP(*i, '*') || ISOP(*i, '/') || ISKW(*i, K_MOD)) {
         int op = ISKW(*i, K_MOD) ? 'M' : (int)TK(*i).num;
         (*i)++;
         double r;
         if (unary(b, i, &r)) return -1;
         if (op != '*' && r == 0) return fail(b, *i, "division by zero", 0);
-        if (op == '*') *v *= r;
+        if (op == 'M' && pw && r >= 1 && r == (double)(long long)r && r < 9007199254740992.0) *v = powmod_(pb, pe, r);
+        else if (op == '*') *v *= r;
         else if (op == '/') *v /= r;
         else *v = *v - r * bq_floor(*v / r);
+        pw = 0;
     }
+    b->pw = 0;
     return 0;
 }
 static int sum(basiq *b, int *i, double *v)
@@ -1039,6 +1089,188 @@ static int do_phase(basiq *b)
     if (!ENDST(i)) return fail(b, i, "something is left after PHASE", 0);
     b->pc = i;
     return phase_apply(b, at, set, lo, n);
+}
+
+/* a diagonal: |x> -> e^(i theta[x]) |x> on qubits lo .. lo + n - 1, on the simulator or as gates (RZ on parities
+ * with CX ladders: the exact Walsh decomposition, up to a global phase), as phase_gates does for signs */
+static int diag_gates(basiq *b, int at, const double *theta, int lo, int n, int emit)
+{
+    uint32_t N = 1u << n;
+    int gates = 0;
+    for (uint32_t S = 1; S < N; S++) {
+        double w = 0;
+        for (uint32_t x = 0; x < N; x++) w += (popc(x & S) & 1) ? -theta[x] : theta[x];
+        w /= N;                                                     /* the factor e^(i w Z_S) */
+        if (w > -1e-12 && w < 1e-12) continue;
+        int top = 31;
+        while (!(S >> top & 1)) top--;
+        gates += 2 * (popc(S) - 1) + 1;
+        if (!emit) continue;
+        for (int q = 0; q < top; q++) if (S >> q & 1 && add_gate(b, at, BQ_CX, lo + q, lo + top, 0)) return -1;
+        if (add_gate(b, at, BQ_RZ, lo + top, 0, -2 * w)) return -1;
+        for (int q = top - 1; q >= 0; q--) if (S >> q & 1 && add_gate(b, at, BQ_CX, lo + q, lo + top, 0)) return -1;
+    }
+    return gates;
+}
+static int too_many(basiq *b, int at, int need)
+{
+    char m[100];
+    sbuf s = {m, 0, sizeof m};
+    sb_str(&s, "this needs ");
+    sb_int(&s, need);
+    sb_str(&s, " more gates, a device here takes ");
+    sb_int(&s, BASIQ_MAX_GATES);
+    return fail(b, at, m, 0);
+}
+static int diag_apply(basiq *b, int at, const double *theta, int lo, int n)
+{
+    if (b->mode == M_REPLAY) return 0;
+    if (recording(b)) {
+        int need = diag_gates(b, at, theta, lo, n, 0);
+        if (b->ngates + need > BASIQ_MAX_GATES) return too_many(b, at, need);
+        return diag_gates(b, at, theta, lo, n, 1) < 0 ? -1 : 0;
+    }
+    uint32_t dim = 1u << b->nq, mask = (1u << n) - 1;
+    for (uint32_t k = 0; k < dim; k++) {
+        double s, c, re = b->re[k], im = b->im[k];
+        sincos_(theta[k >> lo & mask], &s, &c);
+        b->re[k] = re * c - im * s;
+        b->im[k] = re * s + im * c;
+    }
+    return 0;
+}
+/* the controlled phase |11> -> e^(i a) |11>, from the gates every device has (up to a global phase) */
+static int cphase(basiq *b, int at, int c, int t, double a)
+{
+    if (apply(b, at, BQ_RZ, t, 0, a / 2) || apply(b, at, BQ_CX, c, t, 0) || apply(b, at, BQ_RZ, t, 0, -a / 2) ||
+        apply(b, at, BQ_CX, c, t, 0) || apply(b, at, BQ_RZ, c, 0, a / 2)) return -1;
+    return 0;
+}
+/* the quantum Fourier transform on qubits lo .. lo + n - 1 (lo + n - 1 the highest bit), without the final swaps:
+ * the result's bit n - 1 - m is on qubit lo + m */
+static int qft(basiq *b, int at, int lo, int n)
+{
+    for (int j = n - 1; j >= 0; j--) {
+        if (apply(b, at, BQ_H, lo + j, 0, 0)) return -1;
+        for (int k = j - 1; k >= 0; k--) {
+            double a = PI_;
+            for (int e = 0; e < j - k; e++) a /= 2;
+            if (cphase(b, at, lo + k, lo + j, a)) return -1;
+        }
+    }
+    return 0;
+}
+/* OF expression: f(X) for every X in 0 .. 2^n - 1 into b->fx; *i after it */
+static int of_table(basiq *b, int at, int *i, int n, const char *what)
+{
+    if (!ISKW(*i, K_OF)) return fail(b, *i, what, ": OF is missing, such as OF 7 ^ X MOD 15");
+    int ci = ++*i, j = ci;
+    var *x = var_named(b, "X");
+    if (!x) return fail(b, at, "too many variables", 0);
+    double keep = x->v, v;
+    int8_t km = x->measured, kc = x->clbit;
+    for (uint32_t k = 0; k < (1u << n); k++) {
+        x->v = (double)k; x->measured = 0;
+        j = ci;
+        b->taint = 0;
+        if (expr(b, &j, &v)) return -1;
+        if (b->taint && recording(b)) return fail(b, ci, "on a device, the function after OF cannot depend on a measurement", 0);
+        b->fx[k] = v;
+    }
+    x->v = keep; x->measured = km; x->clbit = kc;
+    *i = j;
+    return 0;
+}
+/* r is a period of f on 0 .. N - 1: f(x + r) = f(x) wherever x + r < N */
+static int is_period(const basiq *b, uint32_t r, uint32_t N)
+{
+    if (r == 0 || r >= N) return 0;
+    for (uint32_t x = 0; x + r < N; x++) if (b->fx[x] != b->fx[x + r]) return 0;
+    return 1;
+}
+/* the period that a measured k (k / N near j / r) gives: the denominators of k / N's continued fraction, and their
+ * small multiples (up to 4 times), are tried on f; 0 when none is a period or k = 0 (this shot failed) */
+static uint32_t period_from(const basiq *b, uint32_t k, uint32_t N)
+{
+    uint32_t best = 0, p = k, q = N, h0 = 0, h1 = 1;           /* convergent denominators h */
+    if (k == 0) return is_period(b, 1, N) ? 1 : 0;              /* k = 0 says nothing, unless f is constant */
+    for (int round = 0; round < 64; round++) {
+        for (uint32_t m = 1; m <= 4; m++) {
+            uint32_t r = h1 * m;
+            if (r < N && is_period(b, r, N) && (!best || r < best)) best = r;
+        }
+        if (q == 0 || p == 0) break;
+        uint32_t a = q / p, t = q - a * p;                      /* N / k = a + t / k */
+        uint32_t h2 = a * h1 + h0;
+        if (h2 >= N) break;
+        h0 = h1; h1 = h2; q = p; p = t;
+    }
+    for (uint32_t d = 1; d < best; d++)                         /* the least: a divisor of a period may be one */
+        if (best % d == 0 && is_period(b, d, N)) return d;
+    return best;
+}
+
+/* PERIOD first TO last OF expression INTO variable: Shor's period finding, QISA's QPERIOD, for the function f(X)
+ * of the numbers X that qubits first..last hold (N = 2^n of them). The qubits are put in equal superposition (H),
+ * the oracle writes f(X) as a phase (e^(2 pi i f(X) g), g the golden ratio, so that different values get different
+ * phases), and the quantum Fourier transform turns the period r into peaks at multiples of N / r. The measured k
+ * gives r by continued fractions, checked on f; the variable gets r, or 0 when this shot missed. a ^ b MOD m is
+ * worked out exactly, so OF 7 ^ X MOD 15 is Shor's order finding for 15. */
+static int do_period(basiq *b)
+{
+    int at = b->pc, i = b->pc + 1, lo, hi;
+    if (qubit_range(b, &i, &lo, &hi)) return -1;
+    int n = hi - lo + 1;
+    if (n < 2) return fail(b, at, "PERIOD takes at least 2 qubits: PERIOD 0 TO 7 OF 7 ^ X MOD 15 INTO R", 0);
+    if (n > PHASE_MAX) return fail(b, at, "PERIOD takes up to 12 qubits", 0);
+    uint32_t N = 1u << n;
+    if (of_table(b, at, &i, n, "PERIOD 0 TO 7 OF 7 ^ X MOD 15 INTO R")) return -1;
+    if (!ISKW(i, K_INTO)) return fail(b, i, "PERIOD needs INTO and a variable for the period: INTO R", 0);
+    int into = ++i;
+    if (!is_var_token(b, i)) return fail(b, i, "a variable is expected after INTO", 0);
+    i++;
+    if (!ENDST(i)) return fail(b, i, "something is left after PERIOD", 0);
+    if (recording(b) && b->cond) return fail(b, at, "on a device, PERIOD cannot depend on a measurement", 0);
+    uint32_t r0 = 1;
+    while (r0 < N && !is_period(b, r0, N)) r0++;
+    if (r0 >= N) {
+        char m[80];
+        sbuf s = {m, 0, sizeof m};
+        sb_str(&s, "PERIOD: the function has no period below ");
+        sb_int(&s, (int)N);
+        return fail(b, at, m, 0);
+    }
+    const double g = 0.61803398874989484820;
+    for (uint32_t k = 0; k < N; k++) {
+        double t = b->fx[k] * g;
+        t -= bq_floor(t);
+        b->theta[k] = 2 * PI_ * t;
+    }
+    for (int q = lo; q <= hi; q++) if (apply(b, at, BQ_H, q, 0, 0)) return -1;
+    if (diag_apply(b, at, b->theta, lo, n) || qft(b, at, lo, n)) return -1;
+    var *v = var_of(b, into);
+    if (!v) return fail(b, into, "too many variables", 0);
+    b->pc = i;
+    if (recording(b)) {
+        if (b->nclbits + n > MAX_CLBITS) return fail(b, at, "a device takes up to 64 measurements", 0);
+        for (int k = 0; k < n; k++) {
+            int c = b->nclbits++;
+            sbuf s = {b->clname[c], 0, 16};
+            int nl = slen(v->name);
+            sb_add(&s, v->name, nl > 12 ? 12 : nl); sb_str(&s, "."); sb_int(&s, k);
+            b->clname[c][s.n < 16 ? s.n : 15] = 0;
+            if (add_gate(b, at, BQ_MEASURE, lo + k, c, 0)) return -1;
+        }
+        v->measured = 1; v->clbit = -1; v->v = 0;
+        return 0;
+    }
+    uint32_t k = 0;
+    for (int m = 0; m < n; m++) {
+        int bit = b->mode == M_REPLAY ? (int)(b->reg >> b->mcount++ & 1) : sv_measure(b, lo + m);
+        k |= (uint32_t)bit << (n - 1 - m);
+    }
+    v->v = (double)period_from(b, k, N);
+    return 0;
 }
 
 /* the Grover rounds that make the chance of a marked number highest: each round turns the state by the same angle
@@ -1542,7 +1774,7 @@ static int branch_kind(basiq *b, int i, int end)
         int kw = TK(k).kw;
         if (TK(k).type == T_NUM) return 0;                          /* THEN 100: a jump */
         if (TK(k).type == T_WORD && gate_kind(kw) && !ISOP(k + 1, '=')) gates++;
-        else if (kw == K_RESET || kw == K_PHASE || kw == K_SEARCH) gates++;
+        else if (kw == K_RESET || kw == K_PHASE || kw == K_SEARCH || kw == K_PERIOD) gates++;
         else if (kw == K_PRINT || kw == K_LET || kw == K_SHOW || (is_var_token(b, k) && ISOP(k + 1, '='))) other++;
         else return 0;
     }
@@ -1644,6 +1876,7 @@ static int exec_stmt(basiq *b)
     case K_RESET: return do_reset(b);
     case K_PHASE: return do_phase(b);
     case K_SEARCH: return do_search(b);
+    case K_PERIOD: return do_period(b);
     case K_CALL: return do_call(b);
     case K_BLOCK: return do_block(b);
     case K_SHOW: return do_show(b);

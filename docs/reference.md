@@ -65,7 +65,10 @@ An expression computes a number. From the strongest binding to the weakest:
 | `ABS(x)` | x without its sign | `ABS(-2)` → 2 |
 | `SQR(x)` | the square root; x must not be negative | `SQR(16)` → 4 |
 | `SIN(a)`, `COS(a)` | sine and cosine of an angle in degrees | `SIN(30)` → 0.5 |
+| `GCD(a, b)` | the greatest common divisor of two whole numbers | `GCD(48, 18)` → 6 |
 | `PI` | 3.14159... | `PI` |
+
+`a ^ b MOD m` with whole numbers is worked out exactly, however large a ^ b would be: `7 ^ 100 MOD 15` → 1. That is the modular power Shor's algorithm needs.
 
 RND uses the simulator's random numbers, which a program run with `basiq --seed n` repeats exactly.
 
@@ -170,7 +173,7 @@ A remark for people; the program ignores it.
 
 Qubits are numbered from 0. Wherever a qubit number or an angle is expected, any expression may stand, such as `Q + 1` or `T / 2`. Angles are in degrees.
 
-The one-qubit statements (`H`, `X`, `Y`, `Z`, `S`, `T`, `RX`, `RY`, `RZ`, `MEASURE`, `RESET`, `PHASE`, `SEARCH`) also take a range of qubits, `first TO last`: `H 0 TO 2` is `H 0 : H 1 : H 2`.
+The one-qubit statements (`H`, `X`, `Y`, `Z`, `S`, `T`, `RX`, `RY`, `RZ`, `MEASURE`, `RESET`, `PHASE`, `SEARCH`, `PERIOD`) also take a range of qubits, `first TO last`: `H 0 TO 2` is `H 0 : H 1 : H 2`.
 
 ### QUBITS
 
@@ -313,6 +316,22 @@ Grover's search, QISA's QSEARCH: it finds a number X that makes the condition tr
 
 About 945 shots of 1000 find 5. When several numbers make the condition true, each comes about equally often. When none does, SEARCH says so. On a device SEARCH becomes ordinary gates, as PHASE does. It takes up to 12 qubits, and the condition must not use a measured variable on a device. [BLOCK and CALL](#block-and-call) show the same search written out step by step.
 
+### PERIOD
+
+`PERIOD first TO last OF expression INTO variable`
+
+Shor's period finding, QISA's QPERIOD: it finds the period r of a function of X, the least r with f(X + r) = f(X). The qubits from first to last hold X (at least 2 of them, N = 2^n numbers). PERIOD puts them in equal superposition, writes f(X) into the phase of each state (the oracle), and runs the quantum Fourier transform, which turns the period into peaks at multiples of N / r. `INTO variable` measures the qubits and works out r from the measured number by continued fractions, checked on the function; when a shot misses (it measured 0, or a number that gives no period), the variable gets 0.
+
+```baq
+10 QUBITS 8
+20 PERIOD 0 TO 7 OF 7 ^ X MOD 15 INTO R
+30 H = 7 ^ (R / 2) MOD 15
+40 IF R = 0 THEN PRINT "missed" ELSE PRINT "period "; R; ": 15 = "; GCD(H - 1, 15); " x "; GCD(H + 1, 15)
+50 RUN 1000 TIMES
+```
+
+About 890 shots of 1000 find the period 4, and with it the factors of 15: 7² MOD 15 = 4, GCD(3, 15) = 3 and GCD(5, 15) = 5. That is Shor's algorithm. When the function has no period below N, PERIOD says so. On a device PERIOD becomes ordinary gates: H, the oracle as PHASE writes it (CX and RZ) and the Fourier transform (RZ and CX); the variable is worked out from the measured bits after the run. It takes up to 12 qubits, and the function must not use a measured variable on a device.
+
 ### BLOCK and CALL
 
 `BLOCK NAME` ... `END BLOCK` · `CALL NAME` · `CALL NAME n TIMES`
@@ -383,7 +402,7 @@ On IBM Quantum the lines before RUN become one dynamic circuit: the gates, the m
 
 1. **A gate depends on measurements only through IF:** `IF A = 1 THEN X 2`, `IF A <> 0 THEN Z 1`, or `IF A = 1 AND B = 0 THEN ...` on variables measured one after the other. The THEN part then holds gates only; ELSE with gates is allowed for a condition on one variable.
 2. **An IF on measurements chooses gates or prints, not both, and does not jump.** PRINT and calculations with measured values are free.
-3. **Qubit numbers, angles, FOR, GOTO, CALL and the condition of PHASE and SEARCH do not depend on measurements,** and MEASURE does not stand inside an IF on a measurement.
+3. **Qubit numbers, angles, FOR, GOTO, CALL and the condition of PHASE and SEARCH and the function of PERIOD do not depend on measurements,** and MEASURE does not stand inside an IF on a measurement.
 
 Something must be measured before RUN. Everything else of BASIC works on a device as on the simulator, INPUT and FOR loops of gates included. Programs that break a rule still run on the simulator.
 
@@ -400,6 +419,7 @@ The **Compile to QISA** button of the [editor](https://learn.qnative.site/basiq/
 | `MEASURE 0 TO 2 INTO N` | three QARM_G_MEASURE into bits named N.0, N.1, N.2 |
 | `H 0 TO 2` | one gate per qubit |
 | `SEARCH 0 TO 2 WHERE X = 5` | H on the qubits, then for each round the oracle and the diffusion as PHASE writes them |
+| `PERIOD 0 TO 7 OF 7 ^ X MOD 15 INTO R` | H on the qubits, the phase e^(2πi f(X) g) as CX and RZ (g the golden ratio), the Fourier transform with each controlled phase as RZ, CX, RZ, CX, RZ, and QARM_G_MEASURE into bits R.0 to R.7 |
 | `PHASE 0 TO 2 WHERE X = 5` | the phase as QARM_G_CX and QARM_G_RZ: one RZ on the parity of each group of the qubits, with CX before and after (the exact Walsh decomposition of the phase, up to a global phase) |
 | `CALL NAME n TIMES` | the block's gates, n times |
 | `RESET` | QARM_G_RESET |
@@ -435,7 +455,7 @@ An error stops the program and names its line: the line number if the line has o
 
 - Up to 1000 lines and 32 KB of text.
 - Up to 128 variables, 16 nested FOR loops and 32 INPUTs in a program with RUN.
-- Up to 16 blocks, 16 CALLs inside each other; PHASE and SEARCH on up to 12 qubits.
+- Up to 16 blocks, 16 CALLs inside each other; PHASE, SEARCH and PERIOD on up to 12 qubits.
 - The simulator takes up to 12 qubits; a device up to 64 qubits, 64 measurements and 2048 gates.
 - RUN counts up to 64 different outputs.
 - Variables are numbers; there are no text variables, arrays (DIM) or GOSUB; BLOCK and CALL take the place of subroutines.

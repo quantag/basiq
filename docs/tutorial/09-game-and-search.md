@@ -69,6 +69,20 @@ About 945 shots in 1000 find 5. One round of oracle and diffusion turns the stat
 
 On IBM Quantum both `SEARCH` and `PHASE` become ordinary gates, CX and RZ, so the same program runs on a real chip.
 
+## Shor's algorithm: PERIOD
+
+Grover finds a number. Peter Shor showed in 1994 that a quantum computer can also find the **period** of a function, and that this breaks a number into its factors. Take 15 and the powers of 7: 7^X MOD 15 gives 1, 7, 4, 13, 1, 7, 4, 13, ... and repeats every 4 steps. The period 4 tells you the factors: 7² MOD 15 = 4, and the common divisors of 4 - 1 and 4 + 1 with 15 are 3 and 5. In BASIQ the quantum part is one statement, `PERIOD`, QISA's period command:
+
+```baq
+10 QUBITS 8
+20 PERIOD 0 TO 7 OF 7 ^ X MOD 15 INTO R
+30 H = 7 ^ (R / 2) MOD 15
+40 IF R = 0 THEN PRINT "missed" ELSE PRINT "period "; R; ": 15 = "; GCD(H - 1, 15); " x "; GCD(H + 1, 15)
+50 RUN 1000 TIMES
+```
+
+About 9 shots in 10 find the period 4 and 15 = 3 x 5; the others measure 0, which says nothing, and print "missed". Inside, `PERIOD` puts the qubits in superposition, writes 7^X MOD 15 into the phase of each state, and runs the quantum Fourier transform, which turns a period into peaks that the measurement finds. For 15 an ordinary computer is faster, of course. Shor's algorithm matters for numbers with hundreds of digits, which need far more qubits than any chip has today.
+
 ## Your turn
 
 Change the search so that it finds all numbers from 0 to 15 whose square leaves 4 when divided by 15, then run it.
