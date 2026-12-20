@@ -102,6 +102,11 @@ with w_S ≠ 0 is a CX ladder onto the highest qubit of S, an RZ(-2 w_S) and the
 a global phase, and gives (n-1)·2^n + 1 gates at most for n qubits. `CALL` repeats a block's lines (a stack of 16
 calls); in a circuit the block's gates are written out each time.
 
+`SEARCH first TO last WHERE condition` marks the same set and counts it (M of N = 2^n). The number of rounds k is
+the one after which sin²((2k+1)θ), sin²θ = M/N, stops growing; it is found by turning the two amplitudes round by
+round, without trigonometry. The statement is H on the qubits, then k times the oracle (the phase of the set) and
+the diffusion (H, the phase of {0}, H), each phase as above; INTO measures the qubits as MEASURE does.
+
 An `IF` on measurements whose branches only print or compute is not written into the circuit; the replay does
 it per shot. Because the replay starts each shot from the same seed, `RND` gives the same values in every shot
 on a device.
