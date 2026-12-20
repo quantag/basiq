@@ -76,7 +76,8 @@ def examples(exe):
     assert set(twins) == {"Alice: 0  Bob: 0 / Twins!", "Alice: 1  Bob: 1 / Twins!"} and sum(twins.values()) == 1000, twins
     assert table(basiq(exe, example("grover"))) == {"Card: 3": 100}
     g3 = table(basiq(exe, example("grover3")))
-    assert g3.get("Found: 5", 0) > 900 and sum(g3.values()) == 1000, g3
+    assert set(g3) <= {"Found: 5", "missed"} and g3.get("Found: 5", 0) > 900 and sum(g3.values()) == 1000, g3
+    kinds(exe)
     assert table(basiq(exe, example("teleport"))) == {"arrived": 1000}
     alg = basiq(exe, example("algorithms"))
     m = re.search(r"least at 11, count (\d+), mean ([\d.]+), shift 8\ncollision: (\d+) and (\d+) both give (\d+) = (\d+)", alg)
@@ -88,6 +89,26 @@ def examples(exe):
     assert penny.count("HEADS. I win again!") == 2 and "You win" not in penny, penny
     print("1) the examples: coin " + str(coin) + ", interference 100 x 0 with two Bloch vectors, twins always equal, "
           "Grover (SEARCH) 100 x card 3, 5 among eight in " + str(g3.get("Found: 5")) + " of 1000, Shor (PERIOD) 15 = 3 x 5 in " + str(shor.get("period 4: 15 = 3 x 5")) + " of 1000, MIN, COUNT, AMPEST, COLLISION and SIMON on the simulator, teleportation 1000 x arrived, the penny game HEADS with both answers")
+
+
+def kinds(exe):
+    """ISA 1.8.1, 3.1: an algorithm statement's variable is a checked answer or -1, never an unchecked measurement;
+    MEASURE stays a measurement; COUNT and AMPEST give an estimate and, with a second variable, its bound."""
+    # SEARCH INTO checks every shot: only 5 or -1 (the written-out circuit with MEASURE shows other numbers)
+    s = table(basiq(exe, "10 QUBITS 3\n20 SEARCH 0 TO 2 WHERE X = 5 INTO N\n30 PRINT N\n40 RUN 2000 TIMES\n"))
+    assert set(s) == {"5", "-1"} and 1800 < s["5"] < 1960, s
+    m = table(basiq(exe, "10 QUBITS 3\n20 SEARCH 0 TO 2 WHERE X = 5\n30 MEASURE 0 TO 2 INTO N\n40 PRINT N\n50 RUN 2000 TIMES\n"))
+    assert "-1" not in m and len(m) > 2 and m["5"] > 1800, m
+    # PERIOD: a missed shot is -1, not 0
+    p = table(basiq(exe, "10 QUBITS 8\n20 PERIOD 0 TO 7 OF 7 ^ X MOD 15 INTO R\n30 PRINT R\n40 RUN 1000 TIMES\n"))
+    assert set(p) == {"4", "-1"}, p
+    # COUNT and AMPEST: the estimate and its bound (2 pi sqrt(a(1-a))/2^t + pi^2/4^t, t = n + 3)
+    c = basiq(exe, "10 QUBITS 6\n20 COUNT 0 TO 5 WHERE X MOD 3 = 0 INTO C, E\n30 AMPEST 0 TO 5 OF X MOD 10 INTO M, F\n"
+              "40 PRINT C; \" \"; E; \" \"; M; \" \"; F\n")
+    C, E, M, F = (float(t) for t in c.split())
+    assert abs(C - 22) <= 3 and 0.2 < E < 1 and abs(M - 4.3125) < 0.4 and 0 < F < 0.5, c
+    print("   kinds: SEARCH INTO gives 5 or -1 only (" + str(s["5"]) + " of 2000 found), MEASURE after SEARCH shows "
+          + str(len(m)) + " different numbers; PERIOD misses are -1; COUNT/AMPEST bounds " + str(E) + ", " + str(F))
 
 
 LANGUAGE = [

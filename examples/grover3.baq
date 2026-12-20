@@ -1,5 +1,5 @@
 10 REM Grover's search: find 5 among eight numbers
 20 QUBITS 3
 30 SEARCH 0 TO 2 WHERE X = 5 INTO N
-40 PRINT "Found: "; N
+40 IF N < 0 THEN PRINT "missed" ELSE PRINT "Found: "; N
 50 RUN 1000 TIMES
