@@ -110,6 +110,9 @@ LANGUAGE = [
     ("10 QUBITS 2\n20 SEARCH 0 TO 1 WHERE X = 2\n30 MEASURE 0 TO 1 INTO N\n40 PRINT N\n50 RUN 100 TIMES\n", "",
      "100 runs on the simulator:\n  100 x  2\n"),
     ("PRINT 7 ^ 100 MOD 15; \" \"; 3 ^ 200 MOD 1000003; \" \"; GCD(48, 18); \" \"; GCD(-7, 0)\n", "", "1 333986 6 7\n"),
+    ("10 QUBITS 4\n20 BV 0 TO 3 WHERE ((X MOD 2) + INT(X / 4) MOD 2) MOD 2 = 1 INTO S\n30 PRINT S\n40 RUN 100 TIMES\n", "",
+     "100 runs on the simulator:\n  100 x  5\n"),
+    ("10 QUBITS 3\n20 BV 0 TO 2 WHERE INT(X / 2) MOD 2 = 0 INTO S\n30 PRINT S\n", "", "2\n"),
     ("10 QUBITS 3\n20 PERIOD 0 TO 2 OF 5 INTO R\n30 PRINT R\n40 RUN 50 TIMES\n", "", "50 runs on the simulator:\n  50 x  1\n"),
     ("10 X = 7\n20 BLOCK B\n30 PRINT \"in \"; X\n40 END BLOCK\n50 CALL B 2 TIMES\n60 CALL B 0\n70 PRINT \"out\"\n", "",
      "in 7\nin 7\nout\n"),
@@ -139,6 +142,8 @@ ERRORS = [
     ("10 QUBITS 4\n20 PERIOD 0 TO 3 OF X * X INTO R\n", "line 20: PERIOD: the function has no period below 16"),
     ("10 QUBITS 4\n20 PERIOD 0 TO 3 OF X MOD 4\n", "line 20: PERIOD needs INTO and a variable for the period"),
     ("10 QUBITS 4\n20 PERIOD 0 OF X MOD 4 INTO R\n", "line 20: PERIOD takes at least 2 qubits"),
+    ("10 QUBITS 3\n20 BV 0 TO 2 WHERE X = 3 INTO S\n", "line 20: BV: the condition is not the parity of some of X's bits"),
+    ("10 QUBITS 3\n20 BV 0 TO 2 WHERE X MOD 2 = 1\n", "line 20: BV needs INTO and a variable for the hidden string"),
     ("10 BLOCK A\n20 PRINT 1\n", "line 10: BLOCK without END BLOCK"),
     ("10 BLOCK A\n20 BLOCK B\n30 END BLOCK\n", "line 20: a BLOCK cannot stand inside another"),
     ("10 BLOCK A\n20 CALL A\n30 END BLOCK\n40 CALL A\n", "too many CALLs inside each other"),
@@ -225,11 +230,18 @@ def compiler(exe, d):
         k = sum(int(b) << (7 - int(q)) for q, b in re.findall(r"\.(\d+) = (\d)", bits))
         ks[k] = ks.get(k, 0) + int(count)
     assert set(ks) <= {0, 64, 128, 192} and sum(ks.values()) == 1000 and ks.get(0, 0) < 200, ks
+    # BV as gates: H, the oracle as PHASE writes it, H: every shot measures the hidden string 5
+    bvs, bvc = os.path.join(d, "bv.baq"), os.path.join(d, "bv.c")
+    open(bvs, "w").write("10 QUBITS 4\n20 BV 0 TO 3 WHERE ((X MOD 2) + INT(X / 4) MOD 2) MOD 2 = 1 INTO S\n30 PRINT S\n40 RUN 100 TIMES\n")
+    sh([exe, "-c", bvs, "-o", bvc])
+    sh([os.environ.get("CC", "cc"), "-O1", "-iquote", os.path.join(ROOT, "include"), bvc, "-o", os.path.join(d, "bv"), "-lm"])
+    bo = sh([os.path.join(d, "bv")]).stdout
+    assert "100 x S.0 = 1  S.1 = 0  S.2 = 1  S.3 = 0" in bo, bo
     bad = subprocess.run([exe, "-c", os.path.join(EX, "penny.baq")], capture_output=True, text=True)
     assert bad.returncode == 1 and "the compiler needs the value in the program" in bad.stderr, bad.stderr
     print("4) basiq -c: teleportation as a QDCIRC table (the corrections conditioned with QARM_IF) in a C program, "
           "built with include/qarm.h: the state arrived in all 1000 shots; Grover with PHASE and a BLOCK and with SEARCH as gates finds 5 of 8, "
-          "and the 4 roots of X*X MOD 15 = 4, as the simulator does; Shor (PERIOD) measures only multiples of 64 on 8 qubits; INPUT refused by the compiler")
+          "and the 4 roots of X*X MOD 15 = 4, as the simulator does; Shor (PERIOD) measures only multiples of 64 on 8 qubits; BV gives its hidden string 5 in every shot; INPUT refused by the compiler")
 
 
 STUB_LIBQARM = r"""

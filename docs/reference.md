@@ -173,7 +173,7 @@ A remark for people; the program ignores it.
 
 Qubits are numbered from 0. Wherever a qubit number or an angle is expected, any expression may stand, such as `Q + 1` or `T / 2`. Angles are in degrees.
 
-The one-qubit statements (`H`, `X`, `Y`, `Z`, `S`, `T`, `RX`, `RY`, `RZ`, `MEASURE`, `RESET`, `PHASE`, `SEARCH`, `PERIOD`) also take a range of qubits, `first TO last`: `H 0 TO 2` is `H 0 : H 1 : H 2`.
+The one-qubit statements (`H`, `X`, `Y`, `Z`, `S`, `T`, `RX`, `RY`, `RZ`, `MEASURE`, `RESET`, `PHASE`, `SEARCH`, `PERIOD`, `BV`) also take a range of qubits, `first TO last`: `H 0 TO 2` is `H 0 : H 1 : H 2`.
 
 ### QUBITS
 
@@ -332,6 +332,21 @@ Shor's period finding, QISA's QPERIOD: it finds the period r of a function of X,
 
 About 890 shots of 1000 find the period 4, and with it the factors of 15: 7² MOD 15 = 4, GCD(3, 15) = 3 and GCD(5, 15) = 5. That is Shor's algorithm. When the function has no period below N, PERIOD says so. On a device PERIOD becomes ordinary gates: H, the oracle as PHASE writes it (CX and RZ) and the Fourier transform (RZ and CX); the variable is worked out from the measured bits after the run. It takes up to 12 qubits, and the function must not use a measured variable on a device.
 
+### BV
+
+`BV first TO last WHERE condition INTO variable`
+
+Bernstein-Vazirani, QISA's QBV: the condition is the parity of some of X's bits (plus perhaps a constant), and BV finds which bits, the hidden string s, with one query. It is H on the qubits, the oracle `PHASE ... WHERE condition`, H again, and the measurement into the variable: every shot gives s.
+
+```baq
+10 QUBITS 4
+20 BV 0 TO 3 WHERE ((X MOD 2) + INT(X / 4) MOD 2) MOD 2 = 1 INTO S
+30 PRINT "s = "; S
+40 RUN 100 TIMES
+```
+
+The condition is bit 0 of X plus bit 2 of X, mod 2, so all 100 shots print s = 5 (binary 0101). A classical program needs four questions, one for each bit. A condition that is not such a parity is refused. On a device BV becomes ordinary gates, as PHASE does; up to 12 qubits.
+
 ### BLOCK and CALL
 
 `BLOCK NAME` ... `END BLOCK` · `CALL NAME` · `CALL NAME n TIMES`
@@ -420,6 +435,7 @@ The **Compile to QISA** button of the [editor](https://learn.qnative.site/basiq/
 | `H 0 TO 2` | one gate per qubit |
 | `SEARCH 0 TO 2 WHERE X = 5` | H on the qubits, then for each round the oracle and the diffusion as PHASE writes them |
 | `PERIOD 0 TO 7 OF 7 ^ X MOD 15 INTO R` | H on the qubits, the phase e^(2πi f(X) g) as CX and RZ (g the golden ratio), the Fourier transform with each controlled phase as RZ, CX, RZ, CX, RZ, and QARM_G_MEASURE into bits R.0 to R.7 |
+| `BV 0 TO 3 WHERE ... INTO S` | H on the qubits, the oracle as PHASE writes it, H, and QARM_G_MEASURE into bits S.0 to S.3 |
 | `PHASE 0 TO 2 WHERE X = 5` | the phase as QARM_G_CX and QARM_G_RZ: one RZ on the parity of each group of the qubits, with CX before and after (the exact Walsh decomposition of the phase, up to a global phase) |
 | `CALL NAME n TIMES` | the block's gates, n times |
 | `RESET` | QARM_G_RESET |
@@ -455,7 +471,7 @@ An error stops the program and names its line: the line number if the line has o
 
 - Up to 1000 lines and 32 KB of text.
 - Up to 128 variables, 16 nested FOR loops and 32 INPUTs in a program with RUN.
-- Up to 16 blocks, 16 CALLs inside each other; PHASE, SEARCH and PERIOD on up to 12 qubits.
+- Up to 16 blocks, 16 CALLs inside each other; PHASE, SEARCH, PERIOD and BV on up to 12 qubits.
 - The simulator takes up to 12 qubits; a device up to 64 qubits, 64 measurements and 2048 gates.
 - RUN counts up to 64 different outputs.
 - Variables are numbers; there are no text variables, arrays (DIM) or GOSUB; BLOCK and CALL take the place of subroutines.
