@@ -1,0 +1,9 @@
+10 REM QISA's algorithm commands in BASIQ, on the simulator
+20 QUBITS 6
+30 MIN 0 TO 4 OF (X - 11) ^ 2 + 4 INTO V
+40 COUNT 0 TO 5 WHERE X MOD 3 = 0 INTO C
+50 AMPEST 0 TO 5 OF X MOD 10 INTO M
+60 COLLISION 0 TO 4 OF X * X MOD 17 INTO P, Q
+70 SIMON 0 TO 3 OF X MOD 8 INTO S
+80 PRINT "least at "; V; ", count "; C; ", mean "; INT(M * 10 + 0.5) / 10; ", shift "; S
+90 PRINT "collision: "; P; " and "; Q; " both give "; P * P MOD 17; " = "; Q * Q MOD 17

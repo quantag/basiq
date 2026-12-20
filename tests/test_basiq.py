@@ -78,12 +78,16 @@ def examples(exe):
     g3 = table(basiq(exe, example("grover3")))
     assert g3.get("Found: 5", 0) > 900 and sum(g3.values()) == 1000, g3
     assert table(basiq(exe, example("teleport"))) == {"arrived": 1000}
+    alg = basiq(exe, example("algorithms"))
+    m = re.search(r"least at 11, count (\d+), mean ([\d.]+), shift 8\ncollision: (\d+) and (\d+) both give (\d+) = (\d+)", alg)
+    assert m and abs(int(m.group(1)) - 22) <= 2 and abs(float(m.group(2)) - 4.3125) < 0.3, alg
+    assert m.group(3) != m.group(4) and m.group(5) == m.group(6), alg
     shor = table(basiq(exe, example("shor")))
     assert set(shor) <= {"period 4: 15 = 3 x 5", "missed"} and shor.get("period 4: 15 = 3 x 5", 0) > 800, shor
     penny = basiq(exe, example("penny"), stdin="1\n1\n0\n0\n")
     assert penny.count("HEADS. I win again!") == 2 and "You win" not in penny, penny
     print("1) the examples: coin " + str(coin) + ", interference 100 x 0 with two Bloch vectors, twins always equal, "
-          "Grover (SEARCH) 100 x card 3, 5 among eight in " + str(g3.get("Found: 5")) + " of 1000, Shor (PERIOD) 15 = 3 x 5 in " + str(shor.get("period 4: 15 = 3 x 5")) + " of 1000, teleportation 1000 x arrived, the penny game HEADS with both answers")
+          "Grover (SEARCH) 100 x card 3, 5 among eight in " + str(g3.get("Found: 5")) + " of 1000, Shor (PERIOD) 15 = 3 x 5 in " + str(shor.get("period 4: 15 = 3 x 5")) + " of 1000, MIN, COUNT, AMPEST, COLLISION and SIMON on the simulator, teleportation 1000 x arrived, the penny game HEADS with both answers")
 
 
 LANGUAGE = [
@@ -144,6 +148,10 @@ ERRORS = [
     ("10 QUBITS 4\n20 PERIOD 0 OF X MOD 4 INTO R\n", "line 20: PERIOD takes at least 2 qubits"),
     ("10 QUBITS 3\n20 BV 0 TO 2 WHERE X = 3 INTO S\n", "line 20: BV: the condition is not the parity of some of X's bits"),
     ("10 QUBITS 3\n20 BV 0 TO 2 WHERE X MOD 2 = 1\n", "line 20: BV needs INTO and a variable for the hidden string"),
+    ("10 QUBITS 3\n20 COLLISION 0 TO 2 OF X INTO P, Q\n", "line 20: COLLISION: no two X from 0 to 7 have the same value"),
+    ("10 QUBITS 3\n20 SIMON 0 TO 2 OF X INTO S\n", "line 20: SIMON: the function has no S with f(X) = f(X XOR S) for every X"),
+    ("10 QUBITS 3\n20 COLLISION 0 TO 2 OF X MOD 4 INTO P\n", "line 20: COLLISION needs INTO and two variables"),
+    ("10 QUBITS 3\n20 AMPEST 0 TO 2 OF X - 3 INTO M\n", "line 20: AMPEST: g must be a whole number, not negative"),
     ("10 BLOCK A\n20 PRINT 1\n", "line 10: BLOCK without END BLOCK"),
     ("10 BLOCK A\n20 BLOCK B\n30 END BLOCK\n", "line 20: a BLOCK cannot stand inside another"),
     ("10 BLOCK A\n20 CALL A\n30 END BLOCK\n40 CALL A\n", "too many CALLs inside each other"),
@@ -160,6 +168,8 @@ DEVICE_ERRORS = [
      "line 40: on a device, a gate can depend on measurements only as IF A = 1 THEN"),
     ("20 QUBITS 2\n30 MEASURE 0 INTO A\n40 FOR I = 1 TO A\n50 X 1\n60 NEXT\n70 MEASURE 1 INTO B\n80 RUN 10 TIMES\n",
      "line 40: on a device, a loop cannot depend on a measurement"),
+    ("20 QUBITS 3\n30 MIN 0 TO 2 OF X INTO V\n40 RUN 10 TIMES\n", "line 30: MIN runs on the simulator only"),
+    ("20 QUBITS 3\n30 COUNT 0 TO 2 WHERE X > 3 INTO C\n40 RUN 10 TIMES\n", "line 30: COUNT runs on the simulator only"),
     ("20 QUBITS 2\n30 H 0\n40 RUN 10 TIMES\n", "nothing is measured before RUN"),
     ("20 QUBITS 3\n30 MEASURE 0 INTO A\n40 MEASURE 1 INTO B\n50 MEASURE 2 INTO C\n60 IF A = 1 AND C = 1 THEN X 2\n70 RUN 5 TIMES\n",
      "line 60: on a device, a gate can depend on measurements only as IF A = 1 THEN (or A = 1 AND B = 0, measured one after the other)"),
