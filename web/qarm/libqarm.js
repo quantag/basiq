@@ -397,10 +397,19 @@ export class Library {
    *  lattice: the sites of a chain, "4x3", or bonds [[0, 1], [1, 2], ...]; parameters: "J=1 h=0.5"; options: words
    *  (periodic, info, "ansatz 2": the circuit for QVQE, an observable such as magnetization) */
   QLATTICE(model, lattice, parameters, options) { return this.call("QLATTICE", model, lattice, parameters, options); }
+  /** QSEARCH: Grover's search, an x with f(x) true. f: a formula in x such as "x = 5" (bits: x from 0 to 2^bits - 1),
+   *  or the values f(0), f(1), ... The answer is checked on f. */
+  QSEARCH(f, bits) { return this.call("QSEARCH", f, bits); }
+  /** QMIN: [[x, f(x)]] with f(x) least (Durr-Hoyer). */
+  QMIN(f, bits) { return this.call("QMIN", f, bits); }
+  /** QCOUNT: [[about how many x have f(x) true, the error bound]] (quantum counting). */
+  QCOUNT(f, bits) { return this.call("QCOUNT", f, bits); }
+  /** QPERIOD: the least r with f(x + r) = f(x), such as for "7^x mod 15" (the quantum part of Shor's algorithm). */
+  QPERIOD(f, bits) { return this.call("QPERIOD", f, bits); }
 }
 
 /** The QNative functions, in the order of bindings/core's enum (QN_F_NATIVE, ...). */
-export const QN_FUNCTIONS = ["QNATIVE", "QRAND", "QCOUNTS", "QENERGY", "QVQE", "QEVOLVE", "QAOA", "QMOLECULE", "QUCCSD", "QEC", "QANNEAL", "QRESULT", "QLATTICE"];
+export const QN_FUNCTIONS = ["QNATIVE", "QRAND", "QCOUNTS", "QENERGY", "QVQE", "QEVOLVE", "QAOA", "QMOLECULE", "QUCCSD", "QEC", "QANNEAL", "QRESULT", "QLATTICE", "QSEARCH", "QMIN", "QCOUNT", "QPERIOD"];
 
 /** A Hamiltonian and an ansatz loaded on the backend; close() frees it. */
 export class VQE {

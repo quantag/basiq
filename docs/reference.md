@@ -170,7 +170,7 @@ A remark for people; the program ignores it.
 
 Qubits are numbered from 0. Wherever a qubit number or an angle is expected, any expression may stand, such as `Q + 1` or `T / 2`. Angles are in degrees.
 
-The one-qubit statements (`H`, `X`, `Y`, `Z`, `S`, `T`, `RX`, `RY`, `RZ`, `MEASURE`, `RESET`, `PHASE`) also take a range of qubits, `first TO last`: `H 0 TO 2` is `H 0 : H 1 : H 2`.
+The one-qubit statements (`H`, `X`, `Y`, `Z`, `S`, `T`, `RX`, `RY`, `RZ`, `MEASURE`, `RESET`, `PHASE`, `SEARCH`) also take a range of qubits, `first TO last`: `H 0 TO 2` is `H 0 : H 1 : H 2`.
 
 ### QUBITS
 
@@ -298,6 +298,21 @@ The qubits from first to last hold a number X (qubit `first` is the lowest bit).
 
 `PHASE 0 TO 2 WHERE X = 0` between H gates is Grover's diffusion. `PHASE q WHERE X = 1` on one qubit is Z. This is QISA's PHASE gate; BASIQ works out the condition for every X before the gates run. On a device PHASE becomes ordinary gates (see [Compiling to QISA](#compiling-to-qisa)). It takes up to 12 qubits, and the condition must not use a measured variable on a device.
 
+### SEARCH
+
+`SEARCH first TO last WHERE condition` · `SEARCH first TO last WHERE condition INTO variable`
+
+Grover's search, QISA's QSEARCH: it finds a number X that makes the condition true. The qubits from first to last hold X (qubit `first` is the lowest bit). SEARCH puts them in equal superposition and runs the rounds of Grover's search, the oracle `PHASE ... WHERE condition` and the diffusion, as many as give the best chance: it counts the numbers that make the condition true and chooses the rounds from that. `INTO variable` then measures the qubits into the variable, as `MEASURE first TO last INTO` does; without INTO, the qubits stay for the statements that follow.
+
+```baq
+10 QUBITS 3
+20 SEARCH 0 TO 2 WHERE X = 5 INTO N
+30 PRINT "Found: "; N
+40 RUN 1000 TIMES
+```
+
+About 945 shots of 1000 find 5. When several numbers make the condition true, each comes about equally often. When none does, SEARCH says so. On a device SEARCH becomes ordinary gates, as PHASE does. It takes up to 12 qubits, and the condition must not use a measured variable on a device. [BLOCK and CALL](#block-and-call) show the same search written out step by step.
+
 ### BLOCK and CALL
 
 `BLOCK NAME` ... `END BLOCK` · `CALL NAME` · `CALL NAME n TIMES`
@@ -368,7 +383,7 @@ On IBM Quantum the lines before RUN become one dynamic circuit: the gates, the m
 
 1. **A gate depends on measurements only through IF:** `IF A = 1 THEN X 2`, `IF A <> 0 THEN Z 1`, or `IF A = 1 AND B = 0 THEN ...` on variables measured one after the other. The THEN part then holds gates only; ELSE with gates is allowed for a condition on one variable.
 2. **An IF on measurements chooses gates or prints, not both, and does not jump.** PRINT and calculations with measured values are free.
-3. **Qubit numbers, angles, FOR, GOTO, CALL and the condition of PHASE do not depend on measurements,** and MEASURE does not stand inside an IF on a measurement.
+3. **Qubit numbers, angles, FOR, GOTO, CALL and the condition of PHASE and SEARCH do not depend on measurements,** and MEASURE does not stand inside an IF on a measurement.
 
 Something must be measured before RUN. Everything else of BASIC works on a device as on the simulator, INPUT and FOR loops of gates included. Programs that break a rule still run on the simulator.
 
@@ -384,6 +399,7 @@ The **Compile to QISA** button of the [editor](https://learn.qnative.site/basiq/
 | `MEASURE q INTO A` | QARM_G_MEASURE into the next classical bit, named A |
 | `MEASURE 0 TO 2 INTO N` | three QARM_G_MEASURE into bits named N.0, N.1, N.2 |
 | `H 0 TO 2` | one gate per qubit |
+| `SEARCH 0 TO 2 WHERE X = 5` | H on the qubits, then for each round the oracle and the diffusion as PHASE writes them |
 | `PHASE 0 TO 2 WHERE X = 5` | the phase as QARM_G_CX and QARM_G_RZ: one RZ on the parity of each group of the qubits, with CX before and after (the exact Walsh decomposition of the phase, up to a global phase) |
 | `CALL NAME n TIMES` | the block's gates, n times |
 | `RESET` | QARM_G_RESET |
@@ -419,7 +435,7 @@ An error stops the program and names its line: the line number if the line has o
 
 - Up to 1000 lines and 32 KB of text.
 - Up to 128 variables, 16 nested FOR loops and 32 INPUTs in a program with RUN.
-- Up to 16 blocks, 16 CALLs inside each other; PHASE on up to 12 qubits.
+- Up to 16 blocks, 16 CALLs inside each other; PHASE and SEARCH on up to 12 qubits.
 - The simulator takes up to 12 qubits; a device up to 64 qubits, 64 measurements and 2048 gates.
 - RUN counts up to 64 different outputs.
 - Variables are numbers; there are no text variables, arrays (DIM) or GOSUB; BLOCK and CALL take the place of subroutines.

@@ -25,32 +25,32 @@ You lose every time. Heads is 0, tails is 1. The first H puts the coin on the eq
 
 ## Grover's search
 
-Four cards lie face down, numbered 00, 01, 10 and 11. One is the ace. An ordinary search turns cards over one by one, and needs up to three looks. Lov Grover found in 1996 that a quantum computer needs fewer: for four cards, a single look.
+Four cards lie face down, numbered 0 to 3. One is the ace. An ordinary search turns cards over one by one, and needs up to three looks. Lov Grover found in 1996 that a quantum computer needs fewer: for four cards, a single look. In BASIQ it is one statement, `SEARCH`, QISA's search command:
 
 ```baq
-10 REM Grover's search on two qubits: find the card 11 in one look
+10 REM Grover's search: find the ace, card 3, among four
 20 QUBITS 2
-30 H 0 : H 1                 ' all four cards at once
-40 CZ 0, 1                   ' the oracle marks card 11
-50 H 0 : H 1 : X 0 : X 1     ' the diffusion
-60 CZ 0, 1
-70 X 0 : X 1 : H 0 : H 1
-80 MEASURE 0 INTO A : MEASURE 1 INTO B
-90 PRINT "Card: "; B; A
-100 RUN 100 TIMES
+30 SEARCH 0 TO 1 WHERE X = 3 INTO CARD
+40 PRINT "Card: "; CARD
+50 RUN 100 TIMES
 ```
 
-All 100 shots find card 11. How it works:
+All 100 shots find card 3. The two qubits hold a number X from 0 to 3, and `WHERE X = 3` says which number you are looking for. `SEARCH` does the rest: it puts the qubits in superposition, runs as many rounds of Grover's search as give the best chance, and `INTO CARD` measures the answer.
 
-1. Line 30 puts the two qubits into an equal superposition of all four cards.
-2. The **oracle** in line 40 recognises the ace and marks it by flipping its phase. It does not say which card it is: the probabilities are still a quarter each.
-3. The **diffusion** in lines 50 to 70 turns that phase into probability, the trick of the chapter on [angles and phases](07-angles.md). The marked card's amplitude grows and the others cancel.
+The condition can be any calculation, and the qubits can be more. Here the search looks among 64 numbers for those that leave 3 when divided by 7 and are larger than 20:
 
-For N cards, Grover's search needs about √N looks instead of N. For a million cards that is about 800 instead of up to a million. The ace sits in the oracle; to hide another card, put X gates around the CZ. For card 01 (B = 0, A = 1): `40 X 1 : CZ 0, 1 : X 1`.
+```baq
+10 QUBITS 6
+20 SEARCH 0 TO 5 WHERE X MOD 7 = 3 AND X > 20 INTO N
+30 PRINT N
+40 RUN 100 TIMES
+```
 
-## More cards: PHASE and blocks
+Every shot gives one of the six answers 24, 31, 38, 45, 52 and 59. For N numbers, Grover's search needs about √N looks instead of N. For a million that is about 800 instead of up to a million.
 
-With more qubits, oracles of CZ and X gates grow long. BASIQ has two statements that keep the program short. `PHASE 0 TO 2 WHERE X = 5` is an oracle in one line: the three qubits hold a number X from 0 to 7, and PHASE flips the phase of the states where the condition is true. `BLOCK` gives a name to lines that repeat, and `CALL` runs them. Here is Grover's search for 5 among eight numbers:
+## Inside SEARCH: the oracle and the diffusion
+
+`SEARCH` is short, but it is not magic. It is made of two steps that repeat, and BASIQ can write them out too. `PHASE 0 TO 2 WHERE X = 5` is the **oracle**: it flips the phase of the states where the condition is true. It does not say which number that is: the probabilities stay equal. The **diffusion**, H gates around a phase flip of 0, turns that phase into probability, the trick of the chapter on [angles and phases](07-angles.md). `BLOCK` gives a name to lines that repeat, and `CALL` runs them. Here is what `SEARCH 0 TO 2 WHERE X = 5` does, step by step:
 
 ```baq
 10 QUBITS 3
@@ -65,30 +65,23 @@ With more qubits, oracles of CZ and X gates grow long. BASIQ has two statements 
 100 RUN 1000 TIMES
 ```
 
-About 945 shots in 1000 find 5. `H 0 TO 2` is H on qubits 0, 1 and 2, and `MEASURE 0 TO 2 INTO N` reads all three as one number. The diffusion is the same trick as before: H gates around a phase flip of 0.
+About 945 shots in 1000 find 5. One round of oracle and diffusion turns the state a little towards the marked number. With N numbers the best is about π/4 · √N rounds: one for 4, two for 8, three for 16. More rounds turn past the answer, and the chance falls again. Try `CALL GROVER 3 TIMES`. `SEARCH` counts the marked numbers and chooses the rounds itself.
 
-One round of oracle and diffusion turns the state a little towards the marked number. With N numbers the best is about π/4 · √N rounds: one for 4, two for 8, three for 16. More rounds turn past the answer, and the chance falls again. Try `CALL GROVER 3 TIMES`.
-
-The condition can be any calculation. `PHASE 0 TO 3 WHERE X * X MOD 15 = 4` marks the four numbers from 0 to 15 whose square leaves 4 when divided by 15. With four qubits and one round, the search finds all four of them, about equally often. On IBM Quantum PHASE becomes ordinary gates, CX and RZ, so the same program runs on a real chip.
+On IBM Quantum both `SEARCH` and `PHASE` become ordinary gates, CX and RZ, so the same program runs on a real chip.
 
 ## Your turn
 
-Change the oracle so that the search finds card 10, then run it.
+Change the search so that it finds all numbers from 0 to 15 whose square leaves 4 when divided by 15, then run it.
 
 <details><summary>One solution</summary>
 
-Card 10 means B = 1 and A = 0, so qubit 0 is the one that must be 1 for CZ: flip it before and after.
+Four qubits hold the numbers 0 to 15. Four of them qualify, and the search finds each about equally often.
 
 ```baq
-10 QUBITS 2
-20 H 0 : H 1
-30 X 0 : CZ 0, 1 : X 0       ' the oracle marks card 10
-40 H 0 : H 1 : X 0 : X 1
-50 CZ 0, 1
-60 X 0 : X 1 : H 0 : H 1
-70 MEASURE 0 INTO A : MEASURE 1 INTO B
-80 PRINT "Card: "; B; A
-90 RUN 100 TIMES
+10 QUBITS 4
+20 SEARCH 0 TO 3 WHERE X * X MOD 15 = 4 INTO N
+30 PRINT N
+40 RUN 100 TIMES
 ```
 
 </details>

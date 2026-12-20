@@ -1,11 +1,5 @@
-5 REM Grover with blocks: find 5 among 8 numbers in two looks
-10 QUBITS 3
-20 H 0 TO 2
-30 BLOCK GROVER
-40   PHASE 0 TO 2 WHERE X = 5                         ' the oracle marks 5
-50   H 0 TO 2 : PHASE 0 TO 2 WHERE X = 0 : H 0 TO 2   ' the diffusion
-60 END BLOCK
-70 CALL GROVER 2 TIMES
-80 MEASURE 0 TO 2 INTO N
-90 PRINT "Found: "; N
-100 RUN 1000 TIMES
+10 REM Grover's search: find 5 among eight numbers
+20 QUBITS 3
+30 SEARCH 0 TO 2 WHERE X = 5 INTO N
+40 PRINT "Found: "; N
+50 RUN 1000 TIMES

@@ -74,12 +74,14 @@ def examples(exe):
     assert table(inter) == {"0": 100}, inter
     twins = table(basiq(exe, example("twins")))
     assert set(twins) == {"Alice: 0  Bob: 0 / Twins!", "Alice: 1  Bob: 1 / Twins!"} and sum(twins.values()) == 1000, twins
-    assert table(basiq(exe, example("grover"))) == {"Card: 11": 100}
+    assert table(basiq(exe, example("grover"))) == {"Card: 3": 100}
+    g3 = table(basiq(exe, example("grover3")))
+    assert g3.get("Found: 5", 0) > 900 and sum(g3.values()) == 1000, g3
     assert table(basiq(exe, example("teleport"))) == {"arrived": 1000}
     penny = basiq(exe, example("penny"), stdin="1\n1\n0\n0\n")
     assert penny.count("HEADS. I win again!") == 2 and "You win" not in penny, penny
     print("1) the examples: coin " + str(coin) + ", interference 100 x 0 with two Bloch vectors, twins always equal, "
-          "Grover 100 x card 11, teleportation 1000 x arrived, the penny game HEADS with both answers")
+          "Grover (SEARCH) 100 x card 3, 5 among eight in " + str(g3.get("Found: 5")) + " of 1000, teleportation 1000 x arrived, the penny game HEADS with both answers")
 
 
 LANGUAGE = [
@@ -102,6 +104,9 @@ LANGUAGE = [
     ("10 QUBITS 3\n20 X 0 TO 2\n30 RESET 1 TO 1\n40 MEASURE 0 TO 2 INTO N\n50 PRINT N\n", "", "5\n"),
     ("10 QUBITS 2\n20 H 0 TO 1\n30 PHASE 0 TO 1 WHERE X = 3\n40 H 0 TO 1 : PHASE 0 TO 1 WHERE X = 0 : H 0 TO 1\n"
      "50 MEASURE 0 TO 1 INTO N\n60 PRINT N\n70 RUN 200 TIMES\n", "", "200 runs on the simulator:\n  200 x  3\n"),
+    ("10 QUBITS 2\n20 SEARCH 0 TO 1 WHERE X = 1 INTO N\n30 PRINT N\n40 RUN 300 TIMES\n", "", "300 runs on the simulator:\n  300 x  1\n"),
+    ("10 QUBITS 2\n20 SEARCH 0 TO 1 WHERE X = 2\n30 MEASURE 0 TO 1 INTO N\n40 PRINT N\n50 RUN 100 TIMES\n", "",
+     "100 runs on the simulator:\n  100 x  2\n"),
     ("10 X = 7\n20 BLOCK B\n30 PRINT \"in \"; X\n40 END BLOCK\n50 CALL B 2 TIMES\n60 CALL B 0\n70 PRINT \"out\"\n", "",
      "in 7\nin 7\nout\n"),
     ("10 QUBITS 1\n20 BLOCK FLIP\n30 X 0\n40 END BLOCK\n50 CALL FLIP 3\n60 MEASURE 0 INTO A\n70 PRINT A\n", "", "1\n"),
@@ -122,8 +127,10 @@ ERRORS = [
     ("10 PRINT 1\n30 PRINT 3\n20 PRINT 2\n", "line 20: line numbers must grow from top to bottom"),
     ("10 QUBITS 2\n20 CNOT 0 TO 1, 1\n", "line 20: CNOT takes two qubits, not a range"),
     ("10 QUBITS 3\n20 H 2 TO 0\n", "line 20: a range of qubits goes up: 0 TO 2"),
-    ("10 QUBITS 2\n20 PHASE 0 TO 1\n", "line 20: PHASE 0 TO 2 WHERE X = 5: WHERE is missing"),
+    ("10 QUBITS 2\n20 PHASE 0 TO 1\n", "line 20: PHASE 0 TO 2 WHERE X = 5: WHERE is missing, such as WHERE X = 5"),
     ("10 CALL NOPE\n", "line 10: CALL needs the name of a BLOCK"),
+    ("10 QUBITS 3\n20 SEARCH 0 TO 2 WHERE X > 9 INTO N\n", "line 20: SEARCH: no X from 0 to 7 makes the condition true"),
+    ("10 QUBITS 2\n20 SEARCH 0 TO 1 INTO N\n", "line 20: SEARCH 0 TO 2 WHERE X = 5: WHERE is missing"),
     ("10 BLOCK A\n20 PRINT 1\n", "line 10: BLOCK without END BLOCK"),
     ("10 BLOCK A\n20 BLOCK B\n30 END BLOCK\n", "line 20: a BLOCK cannot stand inside another"),
     ("10 BLOCK A\n20 CALL A\n30 END BLOCK\n40 CALL A\n", "too many CALLs inside each other"),
@@ -144,7 +151,7 @@ DEVICE_ERRORS = [
     ("20 QUBITS 3\n30 MEASURE 0 INTO A\n40 MEASURE 1 INTO B\n50 MEASURE 2 INTO C\n60 IF A = 1 AND C = 1 THEN X 2\n70 RUN 5 TIMES\n",
      "line 60: on a device, a gate can depend on measurements only as IF A = 1 THEN (or A = 1 AND B = 0, measured one after the other)"),
     ("20 QUBITS 3\n30 MEASURE 2 INTO A\n40 PHASE 0 TO 1 WHERE X = A\n50 RUN 5 TIMES\n",
-     "line 40: on a device, the condition of PHASE cannot depend on a measurement"),
+     "line 40: on a device, the condition of WHERE cannot depend on a measurement"),
     ("20 QUBITS 3\n25 BLOCK F\n26 X 1\n27 END BLOCK\n30 MEASURE 2 INTO A\n40 IF A = 1 THEN CALL F\n50 RUN 5 TIMES\n",
      "line 40: on a device, IF on a measurement may choose gates or printing"),
 ]
@@ -182,9 +189,10 @@ def compiler(exe, d):
     rows = re.findall(r"(\d+) x M1 = (\d)  M2 = (\d)  BOB = (\d)", out)
     assert len(rows) == 4 and all(r[3] == "0" for r in rows) and sum(int(r[0]) for r in rows) == 1000, out
     # PHASE as gates (CX ladders with RZ), blocks written out: the compiled circuit finds what the simulator finds
-    four = example("grover3").replace("0 TO 2", "0 TO 3").replace("QUBITS 3", "QUBITS 4").replace(
+    four = example("grover-steps").replace("0 TO 2", "0 TO 3").replace("QUBITS 3", "QUBITS 4").replace(
         "X = 5 ", "X * X MOD 15 = 4 ").replace("GROVER 2 TIMES", "GROVER")
-    for prog, want in ((example("grover3"), {5}), (four, {2, 7, 8, 13})):
+    search4 = "10 QUBITS 4\n20 SEARCH 0 TO 3 WHERE X * X MOD 15 = 4 INTO N\n30 PRINT N\n40 RUN 1000 TIMES\n"
+    for prog, want in ((example("grover-steps"), {5}), (example("grover3"), {5}), (four, {2, 7, 8, 13}), (search4, {2, 7, 8, 13})):
         src, cs = os.path.join(d, "g.baq"), os.path.join(d, "g.c")
         open(src, "w").write(prog)
         sh([exe, "-c", src, "-o", cs])
@@ -202,7 +210,7 @@ def compiler(exe, d):
     bad = subprocess.run([exe, "-c", os.path.join(EX, "penny.baq")], capture_output=True, text=True)
     assert bad.returncode == 1 and "the compiler needs the value in the program" in bad.stderr, bad.stderr
     print("4) basiq -c: teleportation as a QDCIRC table (the corrections conditioned with QARM_IF) in a C program, "
-          "built with include/qarm.h: the state arrived in all 1000 shots; Grover with PHASE and a BLOCK as gates finds 5 of 8, "
+          "built with include/qarm.h: the state arrived in all 1000 shots; Grover with PHASE and a BLOCK and with SEARCH as gates finds 5 of 8, "
           "and the 4 roots of X*X MOD 15 = 4, as the simulator does; INPUT refused by the compiler")
 
 

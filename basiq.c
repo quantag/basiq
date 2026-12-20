@@ -55,13 +55,13 @@ enum {
     K_NONE, K_QUBITS, K_H, K_X, K_Y, K_Z, K_S, K_T, K_RX, K_RY, K_RZ, K_CNOT, K_CX, K_CZ, K_SWAP, K_MEASURE, K_INTO,
     K_RESET, K_SHOW, K_RUN, K_TIMES, K_ON, K_CONFIG, K_LET, K_PRINT, K_INPUT, K_IF, K_THEN, K_ELSE, K_FOR, K_TO,
     K_STEP, K_NEXT, K_GOTO, K_END, K_AND, K_OR, K_NOT, K_MOD, K_RND, K_INT, K_ABS, K_SQR, K_PI, K_SIN, K_COS,
-    K_PHASE, K_WHERE, K_BLOCK, K_CALL, K_COUNT
+    K_PHASE, K_WHERE, K_BLOCK, K_CALL, K_SEARCH, K_COUNT
 };
 static const char *const KW[K_COUNT] = {
     "", "QUBITS", "H", "X", "Y", "Z", "S", "T", "RX", "RY", "RZ", "CNOT", "CX", "CZ", "SWAP", "MEASURE", "INTO",
     "RESET", "SHOW", "RUN", "TIMES", "ON", "CONFIG", "LET", "PRINT", "INPUT", "IF", "THEN", "ELSE", "FOR", "TO",
     "STEP", "NEXT", "GOTO", "END", "AND", "OR", "NOT", "MOD", "RND", "INT", "ABS", "SQR", "PI", "SIN", "COS",
-    "PHASE", "WHERE", "BLOCK", "CALL"
+    "PHASE", "WHERE", "BLOCK", "CALL", "SEARCH"
 };
 /* one-letter gates may also be variables: X = 1 assigns, X 0 is a gate */
 #define NAMEABLE(k) ((k) >= K_H && (k) <= K_T)
@@ -981,39 +981,39 @@ static var *var_named(basiq *b, const char *name)
     return v;
 }
 #define PHASE_MAX 12
-static int do_phase(basiq *b)
+/* WHERE condition, at token *i: the set of X in 0 .. 2^n - 1 for which it is true; *i after it. what: "PHASE" */
+static int where_set(basiq *b, int at, int *i, int n, uint32_t *set, const char *what)
 {
-    int at = b->pc, i = b->pc + 1, lo, hi;
-    if (qubit_range(b, &i, &lo, &hi)) return -1;
-    int n = hi - lo + 1;
-    if (n > PHASE_MAX) return fail(b, at, "PHASE takes up to 12 qubits", 0);
-    if (!ISKW(i, K_WHERE)) return fail(b, i, "PHASE 0 TO 2 WHERE X = 5: WHERE is missing", 0);
-    int ci = ++i;
+    if (!ISKW(*i, K_WHERE)) return fail(b, *i, what, ": WHERE is missing, such as WHERE X = 5");
+    int ci = ++*i, j = ci;
     var *x = var_named(b, "X");
     if (!x) return fail(b, at, "too many variables", 0);
     double keep = x->v, v;
     int8_t km = x->measured, kc = x->clbit;
-    uint32_t set[(1u << PHASE_MAX) / 32], N = 1u << n;
-    zero(set, sizeof set);
+    uint32_t N = 1u << n;
+    zero(set, (1u << PHASE_MAX) / 8);
     for (uint32_t k = 0; k < N; k++) {
         x->v = (double)k; x->measured = 0;
-        int j = ci;
+        j = ci;
         b->taint = 0;
         if (expr(b, &j, &v)) return -1;
-        if (b->taint && recording(b)) return fail(b, ci, "on a device, the condition of PHASE cannot depend on a measurement", 0);
-        if (!ENDST(j)) return fail(b, j, "something is left after PHASE", 0);
+        if (b->taint && recording(b)) return fail(b, ci, "on a device, the condition of WHERE cannot depend on a measurement", 0);
         if (v != 0) set[k >> 5] |= 1u << (k & 31);
-        i = j;
     }
     x->v = keep; x->measured = km; x->clbit = kc;
-    b->pc = i;
+    *i = j;
+    return 0;
+}
+/* the sign of the states whose qubits lo .. lo + n - 1 hold a number in set turns: on the simulator, or as gates */
+static int phase_apply(basiq *b, int at, const uint32_t *set, int lo, int n)
+{
     if (b->mode == M_REPLAY) return 0;
     if (recording(b)) {
         int need = phase_gates(b, at, set, lo, n, 0);
         if (b->ngates + need > BASIQ_MAX_GATES) {
             char m[100];
             sbuf s = {m, 0, sizeof m};
-            sb_str(&s, "this PHASE needs ");
+            sb_str(&s, "this needs ");
             sb_int(&s, need);
             sb_str(&s, " more gates, a device here takes ");
             sb_int(&s, BASIQ_MAX_GATES);
@@ -1021,11 +1021,106 @@ static int do_phase(basiq *b)
         }
         return phase_gates(b, at, set, lo, n, 1) < 0 ? -1 : 0;
     }
-    uint32_t dim = 1u << b->nq, mask = N - 1;
+    uint32_t dim = 1u << b->nq, mask = (1u << n) - 1;
     for (uint32_t k = 0; k < dim; k++) {
         uint32_t xv = k >> lo & mask;
         if (set[xv >> 5] >> (xv & 31) & 1) { b->re[k] = -b->re[k]; b->im[k] = -b->im[k]; }
     }
+    return 0;
+}
+static int do_phase(basiq *b)
+{
+    int at = b->pc, i = b->pc + 1, lo, hi;
+    if (qubit_range(b, &i, &lo, &hi)) return -1;
+    int n = hi - lo + 1;
+    if (n > PHASE_MAX) return fail(b, at, "PHASE takes up to 12 qubits", 0);
+    uint32_t set[(1u << PHASE_MAX) / 32];
+    if (where_set(b, at, &i, n, set, "PHASE 0 TO 2 WHERE X = 5")) return -1;
+    if (!ENDST(i)) return fail(b, i, "something is left after PHASE", 0);
+    b->pc = i;
+    return phase_apply(b, at, set, lo, n);
+}
+
+/* the Grover rounds that make the chance of a marked number highest: each round turns the state by the same angle
+ * towards the marked ones (M of N), so count the rounds while the chance still grows */
+static int grover_rounds(uint32_t marked, uint32_t N)
+{
+    if (marked == 0 || marked == N) return 0;
+    double M = (double)marked, n = (double)N;
+    double a = bq_sqrt(M / n), u = bq_sqrt((n - M) / n), c = 1 - 2 * M / n, s = 2 * bq_sqrt(M * (n - M)) / n;
+    int k = 0;
+    for (; k < 1000; k++) {
+        double a2 = c * a + s * u, u2 = c * u - s * a;
+        if (a2 * a2 <= a * a + 1e-12) break;
+        a = a2; u = u2;
+    }
+    return k;
+}
+
+/* SEARCH first TO last WHERE condition [INTO variable]: Grover's search, QISA's QSEARCH, over the numbers X that
+ * qubits first..last hold. The qubits are put in equal superposition (H), then each round is the oracle (PHASE
+ * WHERE condition) and the diffusion (H, PHASE WHERE X = 0, H); the number of rounds is chosen from how many X make
+ * the condition true. INTO measures the qubits into the variable, as MEASURE first TO last INTO does. */
+static int do_search(basiq *b)
+{
+    int at = b->pc, i = b->pc + 1, lo, hi;
+    if (qubit_range(b, &i, &lo, &hi)) return -1;
+    int n = hi - lo + 1;
+    if (n > PHASE_MAX) return fail(b, at, "SEARCH takes up to 12 qubits", 0);
+    uint32_t set[(1u << PHASE_MAX) / 32], zero_set[(1u << PHASE_MAX) / 32], N = 1u << n, marked = 0;
+    if (where_set(b, at, &i, n, set, "SEARCH 0 TO 2 WHERE X = 5")) return -1;
+    for (uint32_t k = 0; k < N; k++) marked += set[k >> 5] >> (k & 31) & 1;
+    if (!marked) {
+        char m[80];
+        sbuf s = {m, 0, sizeof m};
+        sb_str(&s, "SEARCH: no X from 0 to ");
+        sb_int(&s, (int)N - 1);
+        sb_str(&s, " makes the condition true");
+        return fail(b, at, m, 0);
+    }
+    int into = -1;
+    if (ISKW(i, K_INTO)) {
+        into = ++i;
+        if (!is_var_token(b, i)) return fail(b, i, "a variable is expected after INTO", 0);
+        i++;
+    }
+    if (!ENDST(i)) return fail(b, i, "something is left after SEARCH", 0);
+    if (recording(b) && b->cond) return fail(b, at, "on a device, SEARCH cannot depend on a measurement", 0);
+    zero(zero_set, sizeof zero_set);
+    zero_set[0] = 1;
+    int rounds = grover_rounds(marked, N);
+    for (int q = lo; q <= hi; q++) if (apply(b, at, BQ_H, q, 0, 0)) return -1;
+    for (int r = 0; r < rounds; r++) {
+        if (phase_apply(b, at, set, lo, n)) return -1;
+        for (int q = lo; q <= hi; q++) if (apply(b, at, BQ_H, q, 0, 0)) return -1;
+        if (phase_apply(b, at, zero_set, lo, n)) return -1;
+        for (int q = lo; q <= hi; q++) if (apply(b, at, BQ_H, q, 0, 0)) return -1;
+    }
+    if (into < 0) { b->pc = i; return 0; }
+    /* INTO: the same as MEASURE first TO last INTO variable */
+    var *v = var_of(b, into);
+    if (!v) return fail(b, into, "too many variables", 0);
+    b->pc = i;
+    if (recording(b)) {
+        if (b->nclbits + n > MAX_CLBITS) return fail(b, at, "a device takes up to 64 measurements", 0);
+        for (int k = 0; k < n; k++) {
+            int c = b->nclbits++;
+            sbuf s = {b->clname[c], 0, 16};
+            int nl = slen(v->name);
+            if (n == 1) sb_str(&s, v->name);
+            else { sb_add(&s, v->name, nl > 12 ? 12 : nl); sb_str(&s, "."); sb_int(&s, k); }
+            b->clname[c][s.n < 16 ? s.n : 15] = 0;
+            if (add_gate(b, at, BQ_MEASURE, lo + k, c, 0)) return -1;
+        }
+        v->measured = 1; v->clbit = n == 1 ? (int8_t)(b->nclbits - 1) : -1; v->v = 0;
+        return 0;
+    }
+    double r = 0;
+    for (int k = 0; k < n; k++) {
+        int bit = b->mode == M_REPLAY ? (int)(b->reg >> b->mcount++ & 1) : sv_measure(b, lo + k);
+        r += (double)bit * (double)(1u << k);
+    }
+    v->v = r;
     return 0;
 }
 
@@ -1447,7 +1542,7 @@ static int branch_kind(basiq *b, int i, int end)
         int kw = TK(k).kw;
         if (TK(k).type == T_NUM) return 0;                          /* THEN 100: a jump */
         if (TK(k).type == T_WORD && gate_kind(kw) && !ISOP(k + 1, '=')) gates++;
-        else if (kw == K_RESET || kw == K_PHASE) gates++;
+        else if (kw == K_RESET || kw == K_PHASE || kw == K_SEARCH) gates++;
         else if (kw == K_PRINT || kw == K_LET || kw == K_SHOW || (is_var_token(b, k) && ISOP(k + 1, '='))) other++;
         else return 0;
     }
@@ -1548,6 +1643,7 @@ static int exec_stmt(basiq *b)
     case K_MEASURE: return do_measure(b);
     case K_RESET: return do_reset(b);
     case K_PHASE: return do_phase(b);
+    case K_SEARCH: return do_search(b);
     case K_CALL: return do_call(b);
     case K_BLOCK: return do_block(b);
     case K_SHOW: return do_show(b);
