@@ -107,6 +107,15 @@ the one after which sin²((2k+1)θ), sin²θ = M/N, stops growing; it is found b
 round, without trigonometry. The statement is H on the qubits, then k times the oracle (the phase of the set) and
 the diffusion (H, the phase of {0}, H), each phase as above; INTO measures the qubits as MEASURE does.
 
+`PERIOD first TO last OF f INTO v` evaluates f for every X (a ^ b MOD m exactly, by modular powers) and refuses
+a function with no period below N. The oracle is the diagonal e^(2πi·frac(f(x)·g)), g = (√5 - 1)/2, so that
+different values of f get different phases; written as gates like PHASE, with w_S = (1/N) Σ_x θ(x) (-1)^|x∧S|. If
+f has period r, the amplitude of k after the Fourier transform, Σ_x e^(iθ(x)) e^(2πi xk/N), is non-zero only near
+multiples of N/r (exactly on them when r divides N). The transform has no final swaps: bit n-1-m of k is on qubit
+m. The measured k gives r from the denominators of the continued fraction of k/N and their multiples up to 4,
+each checked on f, then the least divisor that is still a period; k = 0 gives 0 (a missed shot) unless f is
+constant. On a device this happens in the replay, per shot.
+
 An `IF` on measurements whose branches only print or compute is not written into the circuit; the replay does
 it per shot. Because the replay starts each shot from the same seed, `RND` gives the same values in every shot
 on a device.

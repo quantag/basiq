@@ -1,0 +1,6 @@
+10 REM Shor's algorithm: the period of 7^X MOD 15 gives the factors of 15
+20 QUBITS 8
+30 PERIOD 0 TO 7 OF 7 ^ X MOD 15 INTO R
+40 H = 7 ^ (R / 2) MOD 15
+50 IF R = 0 THEN PRINT "missed" ELSE PRINT "period "; R; ": 15 = "; GCD(H - 1, 15); " x "; GCD(H + 1, 15)
+60 RUN 1000 TIMES

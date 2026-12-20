@@ -78,10 +78,12 @@ def examples(exe):
     g3 = table(basiq(exe, example("grover3")))
     assert g3.get("Found: 5", 0) > 900 and sum(g3.values()) == 1000, g3
     assert table(basiq(exe, example("teleport"))) == {"arrived": 1000}
+    shor = table(basiq(exe, example("shor")))
+    assert set(shor) <= {"period 4: 15 = 3 x 5", "missed"} and shor.get("period 4: 15 = 3 x 5", 0) > 800, shor
     penny = basiq(exe, example("penny"), stdin="1\n1\n0\n0\n")
     assert penny.count("HEADS. I win again!") == 2 and "You win" not in penny, penny
     print("1) the examples: coin " + str(coin) + ", interference 100 x 0 with two Bloch vectors, twins always equal, "
-          "Grover (SEARCH) 100 x card 3, 5 among eight in " + str(g3.get("Found: 5")) + " of 1000, teleportation 1000 x arrived, the penny game HEADS with both answers")
+          "Grover (SEARCH) 100 x card 3, 5 among eight in " + str(g3.get("Found: 5")) + " of 1000, Shor (PERIOD) 15 = 3 x 5 in " + str(shor.get("period 4: 15 = 3 x 5")) + " of 1000, teleportation 1000 x arrived, the penny game HEADS with both answers")
 
 
 LANGUAGE = [
@@ -107,6 +109,8 @@ LANGUAGE = [
     ("10 QUBITS 2\n20 SEARCH 0 TO 1 WHERE X = 1 INTO N\n30 PRINT N\n40 RUN 300 TIMES\n", "", "300 runs on the simulator:\n  300 x  1\n"),
     ("10 QUBITS 2\n20 SEARCH 0 TO 1 WHERE X = 2\n30 MEASURE 0 TO 1 INTO N\n40 PRINT N\n50 RUN 100 TIMES\n", "",
      "100 runs on the simulator:\n  100 x  2\n"),
+    ("PRINT 7 ^ 100 MOD 15; \" \"; 3 ^ 200 MOD 1000003; \" \"; GCD(48, 18); \" \"; GCD(-7, 0)\n", "", "1 333986 6 7\n"),
+    ("10 QUBITS 3\n20 PERIOD 0 TO 2 OF 5 INTO R\n30 PRINT R\n40 RUN 50 TIMES\n", "", "50 runs on the simulator:\n  50 x  1\n"),
     ("10 X = 7\n20 BLOCK B\n30 PRINT \"in \"; X\n40 END BLOCK\n50 CALL B 2 TIMES\n60 CALL B 0\n70 PRINT \"out\"\n", "",
      "in 7\nin 7\nout\n"),
     ("10 QUBITS 1\n20 BLOCK FLIP\n30 X 0\n40 END BLOCK\n50 CALL FLIP 3\n60 MEASURE 0 INTO A\n70 PRINT A\n", "", "1\n"),
@@ -131,6 +135,10 @@ ERRORS = [
     ("10 CALL NOPE\n", "line 10: CALL needs the name of a BLOCK"),
     ("10 QUBITS 3\n20 SEARCH 0 TO 2 WHERE X > 9 INTO N\n", "line 20: SEARCH: no X from 0 to 7 makes the condition true"),
     ("10 QUBITS 2\n20 SEARCH 0 TO 1 INTO N\n", "line 20: SEARCH 0 TO 2 WHERE X = 5: WHERE is missing"),
+    ("10 QUBITS 4\n20 PERIOD 0 TO 3 INTO R\n", "line 20: PERIOD 0 TO 7 OF 7 ^ X MOD 15 INTO R: OF is missing"),
+    ("10 QUBITS 4\n20 PERIOD 0 TO 3 OF X * X INTO R\n", "line 20: PERIOD: the function has no period below 16"),
+    ("10 QUBITS 4\n20 PERIOD 0 TO 3 OF X MOD 4\n", "line 20: PERIOD needs INTO and a variable for the period"),
+    ("10 QUBITS 4\n20 PERIOD 0 OF X MOD 4 INTO R\n", "line 20: PERIOD takes at least 2 qubits"),
     ("10 BLOCK A\n20 PRINT 1\n", "line 10: BLOCK without END BLOCK"),
     ("10 BLOCK A\n20 BLOCK B\n30 END BLOCK\n", "line 20: a BLOCK cannot stand inside another"),
     ("10 BLOCK A\n20 CALL A\n30 END BLOCK\n40 CALL A\n", "too many CALLs inside each other"),
@@ -207,11 +215,21 @@ def compiler(exe, d):
             assert set(found) == want and min(found.values()) > 150, found
         sim = table(basiq(exe, prog))
         assert {int(k.split()[-1]) for k, c in sim.items() if c > 100} == want, sim
+    # PERIOD as gates (H, the phase oracle as CX ladders with RZ, the Fourier transform): the measured k (bit
+    # 7 - m on qubit m) are multiples of 256 / 4, as Shor's period 4 of 7^X MOD 15 gives
+    cs = os.path.join(d, "s.c")
+    sh([exe, "-c", os.path.join(EX, "shor.baq"), "-o", cs])
+    sh([os.environ.get("CC", "cc"), "-O1", "-iquote", os.path.join(ROOT, "include"), cs, "-o", os.path.join(d, "s"), "-lm"])
+    ks = {}
+    for count, bits in re.findall(r"(\d+) x ((?:R\.\d = \d\s*)+)", sh([os.path.join(d, "s")]).stdout):
+        k = sum(int(b) << (7 - int(q)) for q, b in re.findall(r"\.(\d+) = (\d)", bits))
+        ks[k] = ks.get(k, 0) + int(count)
+    assert set(ks) <= {0, 64, 128, 192} and sum(ks.values()) == 1000 and ks.get(0, 0) < 200, ks
     bad = subprocess.run([exe, "-c", os.path.join(EX, "penny.baq")], capture_output=True, text=True)
     assert bad.returncode == 1 and "the compiler needs the value in the program" in bad.stderr, bad.stderr
     print("4) basiq -c: teleportation as a QDCIRC table (the corrections conditioned with QARM_IF) in a C program, "
           "built with include/qarm.h: the state arrived in all 1000 shots; Grover with PHASE and a BLOCK and with SEARCH as gates finds 5 of 8, "
-          "and the 4 roots of X*X MOD 15 = 4, as the simulator does; INPUT refused by the compiler")
+          "and the 4 roots of X*X MOD 15 = 4, as the simulator does; Shor (PERIOD) measures only multiples of 64 on 8 qubits; INPUT refused by the compiler")
 
 
 STUB_LIBQARM = r"""
