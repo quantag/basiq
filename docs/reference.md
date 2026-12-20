@@ -173,7 +173,7 @@ A remark for people; the program ignores it.
 
 Qubits are numbered from 0. Wherever a qubit number or an angle is expected, any expression may stand, such as `Q + 1` or `T / 2`. Angles are in degrees.
 
-The one-qubit statements (`H`, `X`, `Y`, `Z`, `S`, `T`, `RX`, `RY`, `RZ`, `MEASURE`, `RESET`, `PHASE`, `SEARCH`, `PERIOD`, `BV`) also take a range of qubits, `first TO last`: `H 0 TO 2` is `H 0 : H 1 : H 2`.
+The one-qubit statements (`H`, `X`, `Y`, `Z`, `S`, `T`, `RX`, `RY`, `RZ`, `MEASURE`, `RESET`, `PHASE`, `SEARCH`, `PERIOD`, `BV`, `MIN`, `COUNT`, `AMPEST`, `COLLISION`, `SIMON`) also take a range of qubits, `first TO last`: `H 0 TO 2` is `H 0 : H 1 : H 2`.
 
 ### QUBITS
 
@@ -347,6 +347,30 @@ Bernstein-Vazirani, QISA's QBV: the condition is the parity of some of X's bits 
 
 The condition is bit 0 of X plus bit 2 of X, mod 2, so all 100 shots print s = 5 (binary 0101). A classical program needs four questions, one for each bit. A condition that is not such a parity is refused. On a device BV becomes ordinary gates, as PHASE does; up to 12 qubits.
 
+### MIN, COUNT, AMPEST, COLLISION, SIMON
+
+`MIN first TO last OF f INTO V` · `COUNT first TO last WHERE condition INTO C` · `AMPEST first TO last OF g INTO M` · `COLLISION first TO last OF f INTO X, Y` · `SIMON first TO last OF f INTO S`
+
+The rest of QISA's algorithm commands, one statement each. They run **on the simulator only**: each needs several runs with classical steps between them, or a register of precision qubits, which one circuit per RUN on a device cannot hold.
+
+| statement | QISA | what the variable gets |
+|---|---|---|
+| `MIN 0 TO 4 OF (X - 11) ^ 2 INTO V` | QMIN | the X with the least f(X), here 11: Dürr-Høyer, Grover's search for a smaller value again and again |
+| `COUNT 0 TO 5 WHERE X MOD 3 = 0 INTO C` | QCOUNT | about how many X make the condition true, here 22: quantum counting |
+| `AMPEST 0 TO 5 OF X MOD 10 INTO M` | QAMPEST | about the mean of g(X), here 4.3125: amplitude estimation; g whole and not negative |
+| `COLLISION 0 TO 4 OF X * X MOD 17 INTO P, Q` | QCOLLISION | P < Q with f(P) = f(Q): Brassard-Høyer-Tapp |
+| `SIMON 0 TO 3 OF X MOD 8 INTO S` | QSIMON | the S with f(X) = f(X XOR S) for every X, here 8: Simon's algorithm |
+
+```baq
+10 QUBITS 6
+20 MIN 0 TO 4 OF (X - 11) ^ 2 + 4 INTO V
+30 COUNT 0 TO 5 WHERE X MOD 3 = 0 INTO C
+40 SIMON 0 TO 3 OF X MOD 8 INTO S
+50 PRINT V; " "; C; " "; S
+```
+
+MIN, COLLISION and SIMON run Grover's search or Simon's queries on the program's qubits, measure them, and put them back to 0. COUNT and AMPEST simulate the phase estimation of their precision register (n + 3 qubits) apart, and leave the qubits as they were. When COLLISION or SIMON has nothing to find, it says so.
+
 ### BLOCK and CALL
 
 `BLOCK NAME` ... `END BLOCK` · `CALL NAME` · `CALL NAME n TIMES`
@@ -471,7 +495,7 @@ An error stops the program and names its line: the line number if the line has o
 
 - Up to 1000 lines and 32 KB of text.
 - Up to 128 variables, 16 nested FOR loops and 32 INPUTs in a program with RUN.
-- Up to 16 blocks, 16 CALLs inside each other; PHASE, SEARCH, PERIOD and BV on up to 12 qubits.
+- Up to 16 blocks, 16 CALLs inside each other; PHASE, SEARCH, PERIOD, BV, MIN, COUNT, AMPEST, COLLISION and SIMON on up to 12 qubits.
 - The simulator takes up to 12 qubits; a device up to 64 qubits, 64 measurements and 2048 gates.
 - RUN counts up to 64 different outputs.
 - Variables are numbers; there are no text variables, arrays (DIM) or GOSUB; BLOCK and CALL take the place of subroutines.

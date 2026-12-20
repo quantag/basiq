@@ -55,13 +55,13 @@ enum {
     K_NONE, K_QUBITS, K_H, K_X, K_Y, K_Z, K_S, K_T, K_RX, K_RY, K_RZ, K_CNOT, K_CX, K_CZ, K_SWAP, K_MEASURE, K_INTO,
     K_RESET, K_SHOW, K_RUN, K_TIMES, K_ON, K_CONFIG, K_LET, K_PRINT, K_INPUT, K_IF, K_THEN, K_ELSE, K_FOR, K_TO,
     K_STEP, K_NEXT, K_GOTO, K_END, K_AND, K_OR, K_NOT, K_MOD, K_RND, K_INT, K_ABS, K_SQR, K_PI, K_SIN, K_COS, K_GCD,
-    K_PHASE, K_WHERE, K_BLOCK, K_CALL, K_SEARCH, K_PERIOD, K_OF, K_BV, K_COUNT
+    K_PHASE, K_WHERE, K_BLOCK, K_CALL, K_SEARCH, K_PERIOD, K_OF, K_BV, K_MIN, K_QCOUNT, K_AMPEST, K_COLLISION, K_SIMON, K_COUNT
 };
 static const char *const KW[K_COUNT] = {
     "", "QUBITS", "H", "X", "Y", "Z", "S", "T", "RX", "RY", "RZ", "CNOT", "CX", "CZ", "SWAP", "MEASURE", "INTO",
     "RESET", "SHOW", "RUN", "TIMES", "ON", "CONFIG", "LET", "PRINT", "INPUT", "IF", "THEN", "ELSE", "FOR", "TO",
     "STEP", "NEXT", "GOTO", "END", "AND", "OR", "NOT", "MOD", "RND", "INT", "ABS", "SQR", "PI", "SIN", "COS", "GCD",
-    "PHASE", "WHERE", "BLOCK", "CALL", "SEARCH", "PERIOD", "OF", "BV"
+    "PHASE", "WHERE", "BLOCK", "CALL", "SEARCH", "PERIOD", "OF", "BV", "MIN", "COUNT", "AMPEST", "COLLISION", "SIMON"
 };
 /* one-letter gates may also be variables: X = 1 assigns, X 0 is a gate */
 #define NAMEABLE(k) ((k) >= K_H && (k) <= K_T)
@@ -1346,6 +1346,279 @@ static int do_bv(basiq *b)
     return measure_into(b, at, into, lo, n);
 }
 
+/* ---------- MIN, COUNT, AMPEST, COLLISION, SIMON: on the simulator only ----------
+ * Each of these needs several runs with classical choices between them (minimum finding, collision finding,
+ * Simon's equations), or a register of precision qubits (counting, amplitude estimation), so a device program of
+ * BASIQ, one circuit per RUN, cannot hold them. The simulator runs them on the program's qubits. */
+static int sim_only(basiq *b, int at, const char *what)
+{
+    if (!recording(b)) return 0;
+    char m[160];
+    sbuf s = {m, 0, sizeof m};
+    sb_str(&s, what);
+    sb_str(&s, " runs on the simulator only: it needs several runs with classical steps between them");
+    return fail(b, at, m, 0);
+}
+/* the qubits lo .. lo + n - 1, measured as x, back to 0 */
+static void reg_zero(basiq *b, int lo, int n, uint32_t x)
+{
+    for (int q = 0; q < n; q++) if (x >> q & 1) sv_gate(b, BQ_X, lo + q, 0, 0);
+}
+static uint32_t reg_measure(basiq *b, int lo, int n)
+{
+    uint32_t x = 0;
+    for (int q = 0; q < n; q++) x |= (uint32_t)sv_measure(b, lo + q) << q;
+    return x;
+}
+/* one Grover run with k rounds for the set, on the qubits (from 0), measured: x; the qubits are back at 0 */
+static uint32_t grover_run(basiq *b, int at, const uint32_t *set, int lo, int n, int k, int *queries)
+{
+    static const uint32_t zero_set[(1u << PHASE_MAX) / 32] = {1};
+    for (int q = lo; q < lo + n; q++) sv_gate(b, BQ_H, q, 0, 0);
+    for (int r = 0; r < k; r++) {
+        phase_apply(b, at, set, lo, n);
+        for (int q = lo; q < lo + n; q++) sv_gate(b, BQ_H, q, 0, 0);
+        phase_apply(b, at, zero_set, lo, n);
+        for (int q = lo; q < lo + n; q++) sv_gate(b, BQ_H, q, 0, 0);
+    }
+    *queries += k;
+    uint32_t x = reg_measure(b, lo, n);
+    reg_zero(b, lo, n, x);
+    return x;
+}
+#define INSET(set, x) ((set)[(x) >> 5] >> ((x) & 31) & 1)
+/* Boyer-Brassard-Hoyer-Tapp: Grover's search without knowing how many are marked; 1 and *x, or 0 within the budget */
+static int bbht(basiq *b, int at, const uint32_t *set, int lo, int n, uint32_t *x, int *queries, int budget)
+{
+    double m = 1, top = bq_sqrt((double)(1u << n));
+    while (*queries < budget) {
+        int k = (int)(rand01(b) * m);
+        *x = grover_run(b, at, set, lo, n, k, queries);
+        if (INSET(set, *x)) return 1;
+        m = m * 6 / 5 < top ? m * 6 / 5 : top;
+        if (k == 0) (*queries)++;                    /* a measurement of the plain superposition counts as a look */
+    }
+    return 0;
+}
+/* qubits first TO last, then OF expression (into b->fx) or WHERE condition (into set); the end: INTO and n vars */
+static int alg_head(basiq *b, int *i, int *lo, int *n, const char *what, const char *example)
+{
+    int at = b->pc, hi;
+    if (qubit_range(b, i, lo, &hi)) return -1;
+    *n = hi - *lo + 1;
+    if (*n > PHASE_MAX) {
+        char m[60];
+        sbuf s = {m, 0, sizeof m};
+        sb_str(&s, what);
+        sb_str(&s, " takes up to 12 qubits");
+        return fail(b, at, m, 0);
+    }
+    (void)example;
+    return 0;
+}
+static int alg_into(basiq *b, int *i, int *vars, int count, const char *what)
+{
+    if (!ISKW(*i, K_INTO)) return fail(b, *i, what, count == 2 ? " needs INTO and two variables: INTO X, Y" : " needs INTO and a variable: INTO V");
+    (*i)++;
+    for (int k = 0; k < count; k++) {
+        if (k) { if (!ISOP(*i, ',')) return fail(b, *i, what, " needs INTO and two variables: INTO X, Y"); (*i)++; }
+        if (!is_var_token(b, *i)) return fail(b, *i, "a variable is expected after INTO", 0);
+        vars[k] = (*i)++;
+    }
+    if (!ENDST(*i)) return fail(b, *i, "something is left after ", what);
+    return 0;
+}
+static int set_var(basiq *b, int tokn, double value)
+{
+    var *v = var_of(b, tokn);
+    if (!v) return fail(b, tokn, "too many variables", 0);
+    v->v = value; v->measured = 0;
+    return 0;
+}
+
+/* MIN first TO last OF f INTO V: Durr-Hoyer minimum finding, QISA's QMIN: V gets the X with the least f(X). From a
+ * random X, Grover's search (BBHT) looks for an X with a smaller f, again and again. */
+static int do_min(basiq *b)
+{
+    int at = b->pc, i = b->pc + 1, lo, n, v;
+    if (alg_head(b, &i, &lo, &n, "MIN", "") || of_table(b, at, &i, n, "MIN 0 TO 4 OF (X - 11) ^ 2 INTO V") ||
+        alg_into(b, &i, &v, 1, "MIN") || sim_only(b, at, "MIN")) return -1;
+    b->pc = i;
+    if (b->mode == M_REPLAY) return 0;
+    uint32_t N = 1u << n, y = (uint32_t)(rand01(b) * N), set[(1u << PHASE_MAX) / 32];
+    int queries = 0, budget = (int)(22.5 * bq_sqrt((double)N)) + 1 + 2 * n * n;
+    for (;;) {
+        uint32_t marked = 0, x;
+        zero(set, sizeof set);
+        for (uint32_t k = 0; k < N; k++) if (b->fx[k] < b->fx[y]) { set[k >> 5] |= 1u << (k & 31); marked++; }
+        if (!marked || !bbht(b, at, set, lo, n, &x, &queries, budget)) break;
+        y = x;
+    }
+    return set_var(b, v, (double)y);
+}
+
+/* the phase estimation of a rotation by 2 theta, sin^2 theta = a, with t precision bits: one sampled outcome, as
+ * the quantum Fourier transform of the precision register gives it; the estimate of a back */
+static double qpe_sample(basiq *b, double a, int t)
+{
+    double theta = 0, T = (double)(1u << t), u = rand01(b), acc = 0, sq = bq_sqrt(a);
+    /* theta = asin(sqrt a), by bisection (the core has sine, not arcsine) */
+    double lo_ = 0, hi_ = PI_ / 2;
+    for (int k = 0; k < 60; k++) { double mid = (lo_ + hi_) / 2, s, c; sincos_(mid, &s, &c); if (s < sq) lo_ = mid; else hi_ = mid; }
+    theta = (lo_ + hi_) / 2;
+    double w = rand01(b) < 0.5 ? theta / PI_ : 1 - theta / PI_;           /* the two eigenphases, half each */
+    uint32_t pick = 0;
+    for (uint32_t k = 0; k < (1u << t); k++) {
+        double d = w - (double)k / T, s1, c1, s2, c2, p;
+        sincos_(PI_ * T * d, &s1, &c1);
+        sincos_(PI_ * d, &s2, &c2);
+        p = s2 * s2 < 1e-24 ? 1 : (s1 * s1) / (T * T * s2 * s2);
+        acc += p;
+        pick = k;
+        if (acc >= u) break;
+    }
+    double s, c;
+    sincos_(PI_ * (double)pick / T, &s, &c);
+    return s * s;
+}
+
+/* COUNT first TO last WHERE condition INTO C: quantum counting, QISA's QCOUNT: about how many X make the condition
+ * true, from the phase estimation of the Grover step with n + 3 precision qubits (simulated apart) */
+static int do_count(basiq *b)
+{
+    int at = b->pc, i = b->pc + 1, lo, n, v;
+    uint32_t set[(1u << PHASE_MAX) / 32];
+    if (alg_head(b, &i, &lo, &n, "COUNT", "") || where_set(b, at, &i, n, set, "COUNT 0 TO 5 WHERE X MOD 3 = 0 INTO C") ||
+        alg_into(b, &i, &v, 1, "COUNT") || sim_only(b, at, "COUNT")) return -1;
+    b->pc = i;
+    if (b->mode == M_REPLAY) return 0;
+    uint32_t N = 1u << n, M = 0;
+    for (uint32_t k = 0; k < N; k++) M += INSET(set, k);
+    int t = n + 3 > 14 ? 14 : n + 3;
+    double est = qpe_sample(b, (double)M / N, t) * N;
+    return set_var(b, v, bq_floor(est + 0.5));
+}
+
+/* AMPEST first TO last OF g INTO M: amplitude estimation, QISA's QAMPEST: about the mean of g(X), g whole and not
+ * negative, from the phase estimation of the amplitude mean / 2^k (k the bits g's largest value needs) */
+static int do_ampest(basiq *b)
+{
+    int at = b->pc, i = b->pc + 1, lo, n, v;
+    if (alg_head(b, &i, &lo, &n, "AMPEST", "") || of_table(b, at, &i, n, "AMPEST 0 TO 5 OF X MOD 10 INTO M") ||
+        alg_into(b, &i, &v, 1, "AMPEST") || sim_only(b, at, "AMPEST")) return -1;
+    b->pc = i;
+    if (b->mode == M_REPLAY) return 0;
+    uint32_t N = 1u << n;
+    double sum = 0, top = 0;
+    for (uint32_t k = 0; k < N; k++) {
+        if (b->fx[k] < 0 || b->fx[k] != bq_floor(b->fx[k])) return fail(b, at, "AMPEST: g must be a whole number, not negative, for every X", 0);
+        sum += b->fx[k];
+        if (b->fx[k] > top) top = b->fx[k];
+    }
+    double K = 2;
+    while (K <= top) K *= 2;
+    int t = n + 3 > 14 ? 14 : n + 3;
+    return set_var(b, v, qpe_sample(b, sum / N / K, t) * K);
+}
+
+/* COLLISION first TO last OF f INTO X, Y: Brassard-Hoyer-Tapp, QISA's QCOLLISION: X < Y with f(X) = f(Y). f is
+ * read on a random set of about N^(1/3) numbers, then Grover's search finds another number with one of their values */
+static int do_collision(basiq *b)
+{
+    int at = b->pc, i = b->pc + 1, lo, n, v[2];
+    if (alg_head(b, &i, &lo, &n, "COLLISION", "") || of_table(b, at, &i, n, "COLLISION 0 TO 4 OF X * X MOD 17 INTO X, Y") ||
+        alg_into(b, &i, v, 2, "COLLISION") || sim_only(b, at, "COLLISION")) return -1;
+    b->pc = i;
+    if (b->mode == M_REPLAY) return 0;
+    uint32_t N = 1u << n, k = 1, set[(1u << PHASE_MAX) / 32], inK[(1u << PHASE_MAX) / 32];
+    while (k * k * k < N) k++;
+    int any = 0;
+    for (uint32_t x = 0; x < N && !any; x++) for (uint32_t y = x + 1; y < N && !any; y++) any = b->fx[x] == b->fx[y];
+    if (!any) {
+        char m[80];
+        sbuf s = {m, 0, sizeof m};
+        sb_str(&s, "COLLISION: no two X from 0 to ");
+        sb_int(&s, (int)N - 1);
+        sb_str(&s, " have the same value");
+        return fail(b, at, m, 0);
+    }
+    for (int tries = 0; tries < 20; tries++) {
+        uint32_t K[64], nk = 0, x;
+        zero(inK, sizeof inK);
+        while (nk < k && nk < 64) {
+            uint32_t r = (uint32_t)(rand01(b) * N);
+            if (INSET(inK, r)) continue;
+            inK[r >> 5] |= 1u << (r & 31);
+            K[nk++] = r;
+        }
+        for (uint32_t p = 0; p < nk; p++) for (uint32_t q = p + 1; q < nk; q++)
+            if (b->fx[K[p]] == b->fx[K[q]]) {
+                uint32_t a = K[p] < K[q] ? K[p] : K[q], c = K[p] < K[q] ? K[q] : K[p];
+                return set_var(b, v[0], a) ? -1 : set_var(b, v[1], c);
+            }
+        zero(set, sizeof set);
+        uint32_t marked = 0;
+        for (uint32_t z = 0; z < N; z++) {
+            if (INSET(inK, z)) continue;
+            for (uint32_t p = 0; p < nk; p++) if (b->fx[z] == b->fx[K[p]]) { set[z >> 5] |= 1u << (z & 31); marked++; break; }
+        }
+        int queries = 0;
+        if (!marked || !bbht(b, at, set, lo, n, &x, &queries, 9 * (int)bq_sqrt((double)N) + 9)) continue;
+        for (uint32_t p = 0; p < nk; p++)
+            if (b->fx[K[p]] == b->fx[x]) {
+                uint32_t a = K[p] < x ? K[p] : x, c = K[p] < x ? x : K[p];
+                return set_var(b, v[0], a) ? -1 : set_var(b, v[1], c);
+            }
+    }
+    return fail(b, at, "COLLISION: no collision found", 0);
+}
+
+/* SIMON first TO last OF f INTO S: Simon's algorithm, QISA's QSIMON: the S with f(X) = f(X XOR S) for every X. Each
+ * query is H, f as a phase (as PERIOD writes it), H and a measurement: a Y with Y . S = 0 mod 2; Gaussian
+ * elimination over GF(2) on n - 1 independent Y gives S */
+static int do_simon(basiq *b)
+{
+    int at = b->pc, i = b->pc + 1, lo, n, v;
+    if (alg_head(b, &i, &lo, &n, "SIMON", "") || of_table(b, at, &i, n, "SIMON 0 TO 3 OF ... INTO S") ||
+        alg_into(b, &i, &v, 1, "SIMON") || sim_only(b, at, "SIMON")) return -1;
+    b->pc = i;
+    if (b->mode == M_REPLAY) return 0;
+    if (n < 2) return fail(b, at, "SIMON takes at least 2 qubits", 0);
+    uint32_t N = 1u << n, s0 = 0;
+    for (uint32_t s = 1; s < N && !s0; s++) {
+        uint32_t x = 0;
+        while (x < N && b->fx[x] == b->fx[x ^ s]) x++;
+        if (x == N) s0 = s;
+    }
+    if (!s0) return fail(b, at, "SIMON: the function has no S with f(X) = f(X XOR S) for every X", 0);
+    const double g = 0.61803398874989484820;
+    for (uint32_t k = 0; k < N; k++) { double t = b->fx[k] * g; t -= bq_floor(t); b->theta[k] = 2 * PI_ * t; }
+    uint32_t rows[32] = {0};                                  /* rows[bit]: an equation with that leading bit */
+    int rank = 0;
+    for (int q = 0; q < 8 * n + 16 && rank < n - 1; q++) {
+        for (int k = lo; k < lo + n; k++) sv_gate(b, BQ_H, k, 0, 0);
+        diag_apply(b, at, b->theta, lo, n);
+        for (int k = lo; k < lo + n; k++) sv_gate(b, BQ_H, k, 0, 0);
+        uint32_t y = reg_measure(b, lo, n);
+        reg_zero(b, lo, n, y);
+        for (int bit = n - 1; bit >= 0 && y; bit--) {
+            if (!(y >> bit & 1)) continue;
+            if (!rows[bit]) { rows[bit] = y; rank++; y = 0; break; }
+            y ^= rows[bit];
+        }
+    }
+    /* S: a nonzero solution of the equations, checked on f */
+    for (uint32_t s = 1; s < N; s++) {
+        int ok = 1;
+        for (int bit = 0; bit < n && ok; bit++) if (rows[bit] && (popc(rows[bit] & s) & 1)) ok = 0;
+        if (!ok) continue;
+        uint32_t x = 0;
+        while (x < N && b->fx[x] == b->fx[x ^ s]) x++;
+        if (x == N) return set_var(b, v, (double)s);
+    }
+    return set_var(b, v, (double)s0);                          /* too few equations: the check finds it */
+}
+
 /* SEARCH first TO last WHERE condition [INTO variable]: Grover's search, QISA's QSEARCH, over the numbers X that
  * qubits first..last hold. The qubits are put in equal superposition (H), then each round is the oracle (PHASE
  * WHERE condition) and the diffusion (H, PHASE WHERE X = 0, H); the number of rounds is chosen from how many X make
@@ -1808,7 +2081,8 @@ static int branch_kind(basiq *b, int i, int end)
         int kw = TK(k).kw;
         if (TK(k).type == T_NUM) return 0;                          /* THEN 100: a jump */
         if (TK(k).type == T_WORD && gate_kind(kw) && !ISOP(k + 1, '=')) gates++;
-        else if (kw == K_RESET || kw == K_PHASE || kw == K_SEARCH || kw == K_PERIOD || kw == K_BV) gates++;
+        else if (kw == K_RESET || kw == K_PHASE || kw == K_SEARCH || kw == K_PERIOD || kw == K_BV || kw == K_MIN || kw == K_QCOUNT || kw == K_AMPEST ||
+                 kw == K_COLLISION || kw == K_SIMON) gates++;
         else if (kw == K_PRINT || kw == K_LET || kw == K_SHOW || (is_var_token(b, k) && ISOP(k + 1, '='))) other++;
         else return 0;
     }
@@ -1912,6 +2186,11 @@ static int exec_stmt(basiq *b)
     case K_SEARCH: return do_search(b);
     case K_PERIOD: return do_period(b);
     case K_BV: return do_bv(b);
+    case K_MIN: return do_min(b);
+    case K_QCOUNT: return do_count(b);
+    case K_AMPEST: return do_ampest(b);
+    case K_COLLISION: return do_collision(b);
+    case K_SIMON: return do_simon(b);
     case K_CALL: return do_call(b);
     case K_BLOCK: return do_block(b);
     case K_SHOW: return do_show(b);

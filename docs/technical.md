@@ -116,6 +116,15 @@ m. The measured k gives r from the denominators of the continued fraction of k/N
 each checked on f, then the least divisor that is still a period; k = 0 gives 0 (a missed shot) unless f is
 constant. On a device this happens in the replay, per shot.
 
+`BV` is H, the phase of the condition, H and a measurement: exact for a condition s·X mod 2 (+c), which is
+checked first. `MIN`, `COUNT`, `AMPEST`, `COLLISION` and `SIMON` are refused in a device program. On the simulator
+MIN is Dürr-Høyer (BBHT searches for f below the best so far, budget 22.5√N + 2n²), COLLISION is
+Brassard-Høyer-Tapp (a random set K of ⌈N^(1/3)⌉, then BBHT for an X outside K with a value in f(K)), SIMON
+repeats H, the phase e^(2πi f g) as in PERIOD, H and a measurement (each Y has Y·S = 0) until n - 1 independent Y,
+then solves over GF(2) and checks S on f. COUNT and AMPEST sample one outcome of phase estimation of the Grover
+rotation (sin²θ = M/N, or mean/2^k) with n + 3 precision bits from its exact distribution, sin²(π2^t δ) /
+(2^2t sin²(πδ)), and return N sin²(πk/2^t) (or 2^k sin²(πk/2^t)).
+
 An `IF` on measurements whose branches only print or compute is not written into the circuit; the replay does
 it per shot. Because the replay starts each shot from the same seed, `RND` gives the same values in every shot
 on a device.
